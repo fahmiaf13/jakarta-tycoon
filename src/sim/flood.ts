@@ -10,7 +10,7 @@ export class Flood {
   d = new Float32Array(NN); private f = new Float32Array(NN); rs = new Float32Array(NN); risk = new Float32Array(NN)
   /** river stage above normal, sea level, tide clock and storm surge, metres */
   stage = 0; upstream = 0; sea = 0.15; surge = 0; t = 0
-  /** how much more rain the ground takes in than usual */ soak = 1; drained = 0; flooded = 0; maxDepth = 0; pumpPower = 1; pondFill = new Map<number, number>()
+  /** how much more rain the ground takes in than usual */ soak = 1; /** the same, cell by cell: how well the crews keep up */ care = new Float32Array(NN).fill(1); drained = 0; flooded = 0; maxDepth = 0; pumpPower = 1; pondFill = new Map<number, number>()
   private w: World; private drainK = new Float32Array(NN); private sinks: { cells: number[]; id: number; pump: boolean }[] = []; private v = -1
   constructor(w: World) { this.w = w; for (let i = 0; i < NN; i++) { const z = (i / N) | 0; this.rs[i] = 1.1 + clamp((z - 12) / (N - 12), 0, 1) * 6.4 - FREE } }
   private refresh(waste: Float32Array) {
@@ -26,7 +26,7 @@ export class Flood {
     this.upstream += (rain - this.upstream) * 0.006; const norm = this.normalised; this.stage += ((this.upstream * 3.5 * (1 - norm * 0.35)) - this.stage) * 0.02
     const d = this.d, f = this.f, e = w.elev, add = rain * 0.00125; let n = 0, mx = 0; f.fill(0)
     for (let i = 0; i < NN; i++) {
-      if (w.terrain[i] !== Terrain.Land) continue; const h = e[i] + d[i], x = i % N, z = (i / N) | 0; let out = 0; f[i] += add - this.drainK[i] * this.soak
+      if (w.terrain[i] !== Terrain.Land) continue; const h = e[i] + d[i], x = i % N, z = (i / N) | 0; let out = 0; f[i] += add - this.drainK[i] * this.soak * this.care[i]
       for (let k = 0; k < 4; k++) {
         const a = x + DX[k], b = z + DZ[k]; if (!inside(a, b)) { if (d[i] > 0) f[i] -= d[i] * 0.05; continue } const j = idx(a, b), t = w.terrain[j]
         if (t === Terrain.Land) { if (d[i] > 0.004) { const dh = h - e[j] - d[j]; if (dh > 0) { const q = Math.min(dh * 0.16, d[i] * 0.22); f[j] += q; out += q } } }

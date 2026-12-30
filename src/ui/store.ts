@@ -6,6 +6,9 @@ import type { OverlayId } from '../render/overlay'
 import { REAL, type AreaId } from '../world/areas'
 import type { Quality } from '../render/post'
 import { setLang, type Lang } from '../core/lang'
+import type { Work } from '../sim/projects'
+import type { Kind } from '../sim/desk'
+import type { Dept, Ward } from '../sim/govern'
 import type { Spell } from '../sim/policy'
 import type { CityEvent, Mode, Note, Stats } from '../sim/simulation'
 import type { Sky } from '../sim/weather'
@@ -15,7 +18,9 @@ export interface GoalView { text: string; now: number; target: number; pct: bool
 /** Plain copy of the simulation, refreshed four times a second for React. */
 export interface Snapshot {
   mode: Mode; area: AreaId; day: number; hour: number; speed: number; money: number; stats: Stats; tax: [number, number, number]; sky: Sky; flow: number; cars: number; buses: number; riders: number; brtRiders: number; lines: number; flooded: number; stage: number; maxDepth: number
-  mission: number; missionTitle: string; brief: string; hint: string; reward: number; goals: GoalView[]; focus?: [number, number]; missions: number; notes: Note[]; event: CityEvent | null; sel: (Building & { title: string; land: number; pollution: number; depth: number; place: string; supply: number }) | null; history: { pop: number; money: number; happy: number; flow: number }[]; ended: boolean; lockHour: boolean; lockWeather: boolean; policies: string[]; spells: Spell[]; undo: number
+  mission: number; missionTitle: string; brief: string; hint: string; reward: number; goals: GoalView[]; focus?: [number, number]; missions: number; notes: Note[]; event: CityEvent | null; sel: (Building & { title: string; land: number; pollution: number; depth: number; place: string; supply: number }) | null; history: { pop: number; money: number; happy: number; flow: number }[]; ended: boolean; lockHour: boolean; lockWeather: boolean; policies: string[]; spells: Spell[]; undo: number; ruins: { id: number; name: string; place: string; x: number; z: number; cost: number }[]; depts: { id: Dept; fund: number; grade: number; cost: number }[]; wards: Ward[]; focusOn: string[]
+  desk: { crews: number; busy: number; reports: { id: number; kind: Kind; ward: string; sev: number; left: number; cost: number; days: number; at?: [number, number] }[] }
+  projects: { id: number; kind: Work; title: string; gain: string; cost: number; days: number; left: number; active: boolean; needed: boolean }[]; route: number | null
 }
 export type Screen = 'loading' | 'error' | 'menu' | 'game'
 interface UI {

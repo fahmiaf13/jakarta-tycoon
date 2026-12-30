@@ -23,6 +23,7 @@ export const toolOverlay = (t: Tool): OverlayId => {
 /** Turns pointer cells into previews and, on release, into simulation commands. */
 export class Tools {
   group = new THREE.Group(); tool: Tool = { k: 'select' }; rot = 0; hint: Hint | null = null
+  /** a project's route to mark on the map while nothing else is being placed */ route: { cells: number[]; stops: number[]; high: boolean } | null = null
   private start: Cell | null = null; private at: Cell | null = null; private tiles: THREE.InstancedMesh; private ring: THREE.Mesh; private ghost: THREE.Mesh | null = null; private ghostKey = ''; private store: ModelStore; private gmat: THREE.MeshStandardMaterial
   private sel: THREE.LineSegments
   constructor(store: ModelStore) {
@@ -76,10 +77,13 @@ export class Tools {
     const { x, z, hx, hz, h } = sim.w.box(b); this.sel.position.set(x, sim.w.h(x, z) + 0.2, z); this.sel.scale.set(hx * 2 + 1.4, Math.max(4, h + 1), hz * 2 + 1.4)
   }
   update(sim: Simulation) {
-    const t = this.tool, at = this.at; this.tiles.count = 0; this.ring.visible = false; if (this.ghost) this.ghost.visible = false; this.hint = null; if (t.k === 'select' || !at) return
+    const t = this.tool, at = this.at; this.tiles.count = 0; this.ring.visible = false; if (this.ghost) this.ghost.visible = false; this.hint = null; if (t.k === 'select' ? !this.route : !at) return
     const w = sim.w, m = new THREE.Matrix4(), good = new THREE.Color(0.25, 0.85, 1), bad = new THREE.Color(1, 0.16, 0.1), col = new THREE.Color(); let n = 0
     const put = (x: number, z: number, c: THREE.Color) => { if (n >= 4096) return; const [px, pz] = w.real && w.road[idx(x, z)] && t.k !== 'rail' ? w.node(idx(x, z)) : [wx(x), wx(z)]; m.makeTranslation(px, w.h(px, pz) + 0.35 + (w.rail[idx(x, z)] || t.k === 'rail' ? 10.6 * w.scale : 0), pz); this.tiles.setMatrixAt(n, m); this.tiles.setColorAt(n++, c) }
-    if (t.k === 'build') {
+    if (t.k === 'select' || !at) {
+      const r = this.route!, stop = new THREE.Color(1, 0.62, 0.08), S = new Set(r.stops)
+      for (const i of r.cells) { const [px, pz] = w.real && w.road[i] && !r.high ? w.node(i) : [wx(i % N), wx((i / N) | 0)]; m.makeTranslation(px, w.h(px, pz) + 0.5 + (r.high ? 10.6 * w.scale : 0), pz); this.tiles.setMatrixAt(n, m); this.tiles.setColorAt(n++, S.has(i) ? stop : good) }
+    } else if (t.k === 'build') {
       const d = DEFS[t.def], [ox, oz] = this.origin(t.def, at[0], at[1]); const [fw, fh] = w.size(d, this.rot), clear = w.canPlace(d, ox, oz, this.rot), access = w.roadNear(ox, oz, fw, fh) >= 0 || t.def === 'pond', ok = clear && access && !sim.locked(d) && (sim.mode === 'sandbox' || sim.money >= d.cost)
       for (let k = 0; k < fh; k++) for (let j = 0; j < fw; j++) if (inside(ox + j, oz + k)) put(ox + j, oz + k, ok ? good : bad)
       const cx = wx(ox) + ((fw - 1) * CELL) / 2, cz = wx(oz) + ((fh - 1) * CELL) / 2, y = w.h(cx, cz)
@@ -99,7 +103,7 @@ export class Tools {
         else if (t.k === 'drain') { if (w.terrain[i] !== Terrain.Land) continue; if (!w.drain[i]) cost += PRICES.drain; col.copy(good) }
         else if (t.k === 'seawall') { if (!sim.coastal(x, z)) e = 'Sea walls go on the shoreline'; else if (!w.wallC[i]) cost += PRICES.seawall; col.copy(good) }
         else if (t.k === 'riverwall') { if (w.terrain[i] !== Terrain.River) e = 'Normalisation applies to river cells'; else if (!w.wallC[i]) cost += PRICES.riverwall; col.copy(good) }
-        else if (t.k === 'bulldoze') { if (!(w.bld[i] || w.road[i] || w.rail[i] || w.drain[i] || w.wallC[i] || w.zone[i])) continue; cost += PRICES.bulldoze; col.copy(bad) }
+        else if (t.k === 'bulldoze') { if (!(w.bld[i] || (sim.grows && (w.road[i] || w.rail[i] || w.drain[i] || w.wallC[i] || w.zone[i])))) continue; cost += PRICES.bulldoze; col.copy(bad) }
         else if (t.k === 'halte') { const k = w.mask(x, z); e = !w.busway[i] ? 'Shelters go on a busway lane' : w.station[i] ? 'Already a shelter' : !w.through(k) ? 'Shelters need a straight cell' : w.lowRail(i) ? 'The railway is too low here' : ''; cost = PRICES.halte; col.copy(good) }
         else if (t.k === 'station') { e = !w.rail[i] ? 'Place stations on elevated track' : w.station[i] === 2 ? 'Already a station' : ''; cost = PRICES.station[w.rail[i] || Rail.MRT]; col.copy(good) }
         if (e) fail(e); put(x, z, e ? bad : col)

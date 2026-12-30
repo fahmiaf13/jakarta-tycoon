@@ -30,6 +30,10 @@ Needs a browser with WebGL 2 and hardware acceleration.
 
 - Up to three policies run at once (`src/sim/policy.ts`). Each changes traffic, transit, happiness, pollution, flooding or the budget.
 - An event arrives every 22 to 40 days in the campaign (`src/sim/events.ts`). Some answers start a situation that lasts several days.
+- In the campaign nothing builds itself: zoning is off, and plots change only when the player acts. A building lost to fire leaves a plot whose rebuilding can be paid for under City. In the sandbox zoned land still grows.
+- Departments propose public works (`src/sim/projects.ts`): busways, rail lines, drains, river banks, sea walls and wider roads, on routes worked out from the map as it stands. The governor approves or rejects them; up to three are built at once. Drawing roads, rail and zones by hand is for the sandbox.
+- Reports come in from the kelurahan (`src/sim/desk.ts`), drawn from what is wrong there. Two crews answer them, up to five if hired; a report left alone gets worse. Roads, drains and pumps wear, and the repair budget sets the condition they settle at.
+- Eight departments have a budget from 50% to 150% (`src/sim/govern.ts`). Services drift towards what their budget is worth over about two weeks; at 100% a state grant covers the staff. Up to two kelurahan can have priority, which moves crews there from the rest of the city.
 - After the seven missions of an area come five more (`secondTerm` in `src/sim/campaign.ts`), with targets set from the city as it then stands. Finished saves from before they existed carry on with them.
 - A first campaign opens with nine short lessons (`src/ui/guide.ts`). They can be skipped, and replayed from the pause menu.
 

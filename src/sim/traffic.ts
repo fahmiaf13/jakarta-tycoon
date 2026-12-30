@@ -22,6 +22,7 @@ interface Field { target: number; next: Int8Array; cost: Float32Array; ok: boole
  */
 export class Traffic {
   n = 0; cap = MAXV
+  /** share of normal speed the road surface allows, by cell */ rough = new Float32Array(NN).fill(1)
   type = new Uint8Array(MAXV); cell = new Int32Array(MAXV); din = new Int8Array(MAXV); dout = new Int8Array(MAXV); lane = new Uint8Array(MAXV); off = new Float32Array(MAXV); was = new Float32Array(MAXV); /** place across the road in world units */ lat = new Float32Array(MAXV); s = new Float32Array(MAXV); len = new Float32Array(MAXV); v = new Float32Array(MAXV); fld = new Int16Array(MAXV); wait = new Float32Array(MAXV); age = new Float32Array(MAXV); seed = new Float32Array(MAXV); dwell = new Float32Array(MAXV); job = new Int32Array(MAXV); dying = new Float32Array(MAXV)
   /** render state: previous & current x,y,z,heading */
   a = new Float32Array(MAXV * 4); b = new Float32Array(MAXV * 4)
@@ -132,7 +133,7 @@ export class Traffic {
     for (let i = 0; i < this.n; i++) {
       const c = this.cell[i], t = this.type[i], em = isEmergency(t), R = ROADS[w.road[c]] ?? ROADS[1], mo = MOTO(t); this.age[i] += dt
       if (this.dying[i] > 0) { this.dying[i] -= dt; if (this.dying[i] <= 0) { this.kill(i); i-- } continue }
-      let vmax = R.speed * (0.82 + this.seed[i] * 0.3) * (em ? 1.5 : 1); if (this.dout[i] !== this.din[i]) vmax *= 0.55; const dp = this.depth[c]; if (dp > 0.12) vmax *= clamp(1 - dp * 1.6, 0.06, 1)
+      let vmax = R.speed * (0.82 + this.seed[i] * 0.3) * (em ? 1.5 : 1); if (this.dout[i] !== this.din[i]) vmax *= 0.55; const dp = this.depth[c]; if (dp > 0.12) vmax *= clamp(1 - dp * 1.6, 0.06, 1); const free = vmax; vmax *= this.rough[c]
       if (this.dwell[i] > 0) { this.dwell[i] -= dt; this.v[i] = 0; continue }
       const L = this.L[t], q = this.q.get(c * 4 + this.din[i])!; let gap = 1e3, lv = vmax; const p = q.indexOf(i); for (let k = p - 1; k >= 0; k--) { const o = q[k]; if (this.abreast(i, this.lat[i], o)) { gap = this.s[o] - this.s[i] - (this.L[this.type[o]] + L) / 2; lv = this.v[o]; break } }
       const rem = this.len[i] - this.s[i], nx = (c % N) + DX[this.dout[i]], nz = ((c / N) | 0) + DZ[this.dout[i]], nc = inside(nx, nz) ? idx(nx, nz) : -1, nh = this.dout[i]
@@ -144,7 +145,7 @@ export class Traffic {
       else if (sg < 0 && !em && rem < 9) { let arms = 0; for (let d = 0; d < 4; d++) if (w.isRoad(nx + DX[d], nz + DZ[d])) arms++; if (arms >= 3 && this.wait[i] < 3 && ROADS[w.road[nc]].cap >= R.cap) { for (const d of [(nh + 1) & 3, (nh + 3) & 3]) { const cq = this.q.get(nc * 4 + d); if (cq) for (const o of cq) if (this.s[o] < 15 && this.v[o] > 1.2) { stop = true; break } } } }
       if (stop) { const line = 4.4, g = rem - line - L / 2 + (sg >= 0 ? 0 : 3); if (g > -2.5 && g < gap) { gap = Math.max(0, g - 0.2); lv = 0 } }
       const s0 = mo ? 0.7 : 1.5, vv = this.v[i], acc = mo ? 3.4 : 2.2, ds = s0 + Math.max(0, vv * 0.9 + (vv * (vv - lv)) / (2 * Math.sqrt(acc * 3))); let a = acc * (1 - (vv / vmax) ** 4 - (ds / Math.max(gap, 0.25)) ** 2); a = clamp(a, -9, acc); let nv = Math.max(0, vv + a * dt); if (gap < 0.15) nv = 0; this.v[i] = nv; this.s[i] += Math.min(nv * dt, Math.max(0, gap - 0.05)); if (nv < 0.5) this.wait[i] += dt; else this.wait[i] = 0
-      if (!em && t !== 13) { sp += Math.min(1, nv / (vmax * 0.8)); sn++ }
+      if (!em && t !== 13) { sp += Math.min(1, nv / (free * 0.8)); sn++ }
       if (this.wait[i] > (t === 13 ? 45 : 32)) { this.dying[i] = 0.5; continue }
       // BRT dwell at shelters
       if (t === 13 && w.station[c] === 1 && this.s[i] > 9 && this.seed[i] < 1) { this.dwell[i] = 3.2; this.seed[i] = 1.0 + this.seed[i]; this.brtTrips++; }

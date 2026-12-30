@@ -1,7 +1,9 @@
 import * as THREE from 'three'
 import { idx, wx } from './core/constants'
 import { DEFS } from './world/catalog'
-import { Simulation, type Mode } from './sim/simulation'
+import { jobCost, jobDays } from './sim/desk'
+import { DEPTS, type Dept } from './sim/govern'
+import { rebuildCost, Simulation, type Mode } from './sim/simulation'
 import { generate } from './world/mapgen'
 import { AREAS } from './world/areas'
 import { loadReal } from './world/real'
@@ -56,7 +58,7 @@ export class Engine {
   private menuShot() { this.rig.setMode('orbit'); this.rig.idle = true; const [x, z] = AREAS[this.sim.w.area].shot; this.rig.snap({ x: wx(x), z: wx(z), span: 260, yaw: 0.5, pitch: 0.3, fov: 38 }) }
   private attach(sim: Simulation) {
     if (this.view) this.view.dispose()
-    this.sim = sim; this.view = new CityView(sim.w, this.store); this.view.field.lodScale = QUALITY[this.quality].lod; this.scene.add(this.view.group); this.rig?.setWorld(sim.w); this.selId = null; this.movers.peds = []; this.camSig = ''
+    this.sim = sim; this.view = new CityView(sim.w, this.store); this.view.field.lodScale = QUALITY[this.quality].lod; this.scene.add(this.view.group); this.rig?.setWorld(sim.w); this.selId = null; this.route = null; this.tools.route = null; this.movers.peds = []; this.camSig = ''
     sim.traffic.cap = Math.round(QUALITY[this.quality].cars * (sim.w.real ? 1.5 : 1)); sim.weather.onThunder = () => { this.fx.strike(this.rig.focus); this.sound.thunder() }
     const live = () => useUI.getState().screen === 'game'; sim.onNote = (n) => { if (live()) this.sound.note(n); this.push() }; sim.onMission = () => this.sound.cue('mission')
   }
@@ -81,6 +83,21 @@ export class Engine {
   get userOverlayId() { return this.userOverlay }
   undo() { if (!this.sim.canUndo) return; const e = this.sim.undo(); if (e) { this.toast(e); this.sound.cue('error') } else { this.toast('Undone'); this.sound.cue('zone'); if (this.selId !== null && !this.sim.w.buildings.has(this.selId)) this.select(null) } this.push() }
   policy(id: string) { const e = this.sim.policy(id); if (e) { this.toast(e); this.sound.cue('error') } else this.sound.cue('zone'); this.push() }
+  fund(id: Dept, v: number) { this.sim.fund(id, v); this.push() }
+  private route: number | null = null
+  /** Mark where a project goes and fly there; the same one again, or null, clears it. */
+  showRoute(id: number | null) {
+    const p = id === null || id === this.route ? undefined : [...this.sim.works.open, ...this.sim.works.active].find((q) => q.id === id); this.route = p ? p.id : null; this.tools.route = p ? { cells: p.cells, stops: p.stops, high: p.kind === 'rail' } : null
+    if (p) { if (this.tools.tool.k !== 'select') this.setTool({ k: 'select' }); const x = p.cells.map((c) => c % 128), z = p.cells.map((c) => c >> 7), a = Math.min(...x), b = Math.max(...x), c = Math.min(...z), d = Math.max(...z); this.goto((a + b) / 2, (c + d) / 2, Math.max(260, Math.max(b - a, d - c) * 26)) } this.push()
+  }
+  approve(id: number) { const e = this.sim.works.approve(id); if (e) { this.toast(e); this.sound.cue('error') } else { this.sound.cue('build'); if (this.route === id) this.showRoute(null) } this.push() }
+  reject(id: number) { this.sim.works.reject(id); if (this.route === id) this.showRoute(null); this.sound.cue('demolish'); this.push() }
+  /** Send a crew to a report or call it back; take on or let go an extra crew. */
+  sendCrew(id: number) { this.answer(this.sim.desk.send(id)) }
+  staff(n: 1 | -1) { this.answer(this.sim.desk.staff(n)) }
+  private answer(e: string) { if (e) { this.toast(e); this.sound.cue('error') } else this.sound.cue('zone'); this.push() }
+  prioritise(name: string) { const e = this.sim.prioritise(name); if (e) { this.toast(e); this.sound.cue('error') } else this.sound.cue('zone'); this.push() }
+  rebuild(id: number) { const e = this.sim.rebuild(id); if (e) { this.toast(e); this.sound.cue('error') } else { this.toast('Rebuilding has started'); this.sound.cue('build') } this.push() }
   private lesson: Probe | null = null
   /** Move the lessons on, or end them with −1. */
   teach(n: number) { this.lesson = n >= 0 && n < STEPS.length ? probe(this) : null; useUI.getState().set(this.lesson ? { guide: n } : { guide: -1, taught: true }) }
@@ -179,7 +196,7 @@ export class Engine {
     if (!this.started && !this.view) return; const s = this.sim, w = s.w, m = s.missions[s.mission]; let sel: Snapshot['sel'] = null
     if (this.selId !== null) { const b = w.buildings.get(this.selId); if (!b) { this.selId = null; this.tools.select(s, null) } else { const i = b.z * 128 + b.x; sel = { ...b, title: (b.src && w.real?.titles.get(b.src)) || '', land: s.land[i], pollution: s.poll[i], depth: s.flood.d[i], place: w.placeName(idx(b.x, b.z)), supply: Math.min(1, s.stats.power[0] / Math.max(1, s.stats.power[1])) } } }
     const goals = s.mode === 'campaign' && m ? m.goals.map((g) => { const n = g.now(s); return { text: g.text, now: n, target: g.target, pct: g.fmt === 'pct', below: !!g.below, done: g.below ? n <= g.target : n >= g.target } }) : []
-    useUI.getState().set({ snap: { mode: s.mode, area: w.area, day: s.day, hour: s.hour, speed: s.speed, money: s.money, stats: { ...s.stats, demand: { ...s.stats.demand } }, tax: [...s.tax], sky: s.weather.kind, flow: s.traffic.flow, cars: s.traffic.n, buses: s.traffic.brtBuses, riders: s.transit.riders, brtRiders: s.transit.brtRiders, lines: s.transit.lines.length + s.traffic.brtLines.length, flooded: s.flood.flooded, stage: s.flood.stage, maxDepth: s.flood.maxDepth, mission: s.mission, missionTitle: m?.title ?? '', brief: m?.brief ?? '', hint: m?.hint ?? '', reward: m?.reward ?? 0, goals, focus: m?.focus, missions: s.mode === 'campaign' && !s.base ? s.missions.length + 5 : s.missions.length, notes: s.notes.slice(0, 12), event: s.event, sel, history: s.history.slice(), ended: s.ended, lockHour: s.lockHour, lockWeather: s.weather.locked, policies: s.policies, spells: s.spells, undo: s.canUndo } })
+    useUI.getState().set({ snap: { mode: s.mode, area: w.area, day: s.day, hour: s.hour, speed: s.speed, money: s.money, stats: { ...s.stats, demand: { ...s.stats.demand } }, tax: [...s.tax], sky: s.weather.kind, flow: s.traffic.flow, cars: s.traffic.n, buses: s.traffic.brtBuses, riders: s.transit.riders, brtRiders: s.transit.brtRiders, lines: s.transit.lines.length + s.traffic.brtLines.length, flooded: s.flood.flooded, stage: s.flood.stage, maxDepth: s.flood.maxDepth, mission: s.mission, missionTitle: m?.title ?? '', brief: m?.brief ?? '', hint: m?.hint ?? '', reward: m?.reward ?? 0, goals, focus: m?.focus, missions: s.mode === 'campaign' && !s.base ? s.missions.length + 5 : s.missions.length, notes: s.notes.slice(0, 12), event: s.event, sel, history: s.history.slice(), ended: s.ended, lockHour: s.lockHour, lockWeather: s.weather.locked, policies: s.policies, spells: s.spells, undo: s.canUndo, ruins: s.ruins.map((r) => ({ id: r.id, name: DEFS[r.def].name, place: w.placeName(idx(r.x, r.z)), x: r.x, z: r.z, cost: rebuildCost(r.def) })), depts: DEPTS.map(({ id }) => ({ id, fund: s.funds[id], grade: s.grade[id], cost: s.deptCost(id) })), wards: s.wards, focusOn: s.focus, desk: { crews: s.desk.crews, busy: s.desk.busy, reports: s.desk.reports.map((r) => { const q = s.wards.find((k) => k.name === r.ward); return { id: r.id, kind: r.kind, ward: r.ward, sev: r.sev, left: r.left, cost: jobCost(r), days: jobDays(r), at: q && [q.x, q.z] } }) }, projects: [...s.works.active, ...s.works.open].map((p) => ({ id: p.id, kind: p.kind, title: p.title, gain: p.gain, cost: p.cost, days: p.days, left: p.days - Math.max(0, p.day), active: p.day >= 0, needed: p.day < 0 && !!m?.needs?.includes(p.kind) })), route: this.route } })
   }
   dispose() { this.offSound(); this.sound.dispose(); this.abort.abort(); this.r.setAnimationLoop(null); this.view?.dispose(); this.post?.composer.dispose(); this.r.dispose() }
 }
