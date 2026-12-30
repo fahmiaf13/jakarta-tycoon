@@ -132,7 +132,7 @@ export class Works {
     return []
   }
   /** Where water comes first: ground that lies low over the river, and ground that has been under. */
-  private danger() { const w = this.s.w, f = this.s.flood, a = new Float32Array(NN); for (let i = 0; i < NN; i++) if (w.terrain[i] === Terrain.Land) a[i] = f.risk[i] * 3 + clamp(1 - (w.elev[i] - f.rs[i] - 1.2) / 2.2, 0, 1); return a }
+  danger() { const w = this.s.w, f = this.s.flood, a = new Float32Array(NN); for (let i = 0; i < NN; i++) if (w.terrain[i] === Terrain.Land) a[i] = f.risk[i] * 3 + clamp(1 - (w.elev[i] - f.rs[i] - 1.2) / 2.2, 0, 1); return a }
   private seed(kind: Work, a: Float32Array, R: number, ok: (i: number) => boolean) { let best = -1, v = 0.5; for (let z = 2; z < N; z += 3) for (let x = 2; x < N; x += 3) { let s = 0; for (let k = -R; k <= R; k++) for (let j = -R; j <= R; j++) if (inside(x + j, z + k) && ok(idx(x + j, z + k))) s += a[idx(x + j, z + k)]; s *= this.pull(kind, idx(x, z)); if (s > v && this.ok(kind, this.s.w.placeName(idx(x, z)))) { v = s; best = idx(x, z) } } return best }
   private drain(): Project | null {
     const w = this.s.w, a = this.danger(), ok = (i: number) => w.road[i] > 0 && this.free('drain', i), c = this.seed('drain', a, 4, ok); if (c < 0) return null

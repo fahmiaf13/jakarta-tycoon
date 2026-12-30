@@ -20,8 +20,8 @@ Needs a browser with WebGL 2 and hardware acceleration.
 | Wheel | Zoom to cursor |
 | `F1` to `F4` | Isometric, free orbit, street level, district |
 | Double-click a building | Visit it at street level |
-| `R` / `B` / `Esc` | Rotate building, bulldoze, cancel |
-| `Z`, `Ctrl`/`Cmd` + `Z` | Undo, up to 20 actions, money included |
+| `R` / `B` / `Esc` | Rotate building and bulldoze (sandbox), cancel |
+| `Z`, `Ctrl`/`Cmd` + `Z` | Undo, up to 20 actions (sandbox) |
 | `Space`, `1` `2` `3` | Pause, speed |
 | `P` | Hide the interface |
 | `M` | Mute |
@@ -32,7 +32,8 @@ Needs a browser with WebGL 2 and hardware acceleration.
 - An event arrives every 22 to 40 days in the campaign (`src/sim/events.ts`). Some answers start a situation that lasts several days.
 - In the campaign nothing builds itself: zoning is off, and plots change only when the player acts. A building lost to fire leaves a plot whose rebuilding can be paid for under City. In the sandbox zoned land still grows.
 - Public support follows the happiness of each kelurahan (`src/sim/office.ts`). An election comes every 300 days and takes 50%; the campaign autosaves 60 days before it. Forty-five days under 20% cost the job early. Flood waves start milder in the campaign and reach full strength over two terms.
-- Departments propose public works (`src/sim/projects.ts`): busways, rail lines, drains, river banks, sea walls and wider roads, on routes worked out from the map as it stands. The governor approves or rejects them; up to three are built at once. Drawing roads, rail and zones by hand is for the sandbox.
+- Departments propose public works (`src/sim/projects.ts`): busways, rail lines, drains, river banks, sea walls and wider roads, on routes worked out from the map as it stands. The governor approves or rejects them; up to three are built at once. The build toolbar exists only in the sandbox.
+- Departments also propose public buildings (`src/sim/facilities.ts`): clinics, schools, police and fire stations, parks, waste sites, pumps and utilities, on the plot that helps most people. The governor approves, rejects, asks for another plot, or asks for a building in one kelurahan. Small buildings on the plot are cleared, and the kelurahan that loses homes or jobs holds it against the governor for a while.
 - Reports come in from the kelurahan (`src/sim/desk.ts`), drawn from what is wrong there. Two crews answer them, up to five if hired; a report left alone gets worse. Roads, drains and pumps wear, and the repair budget sets the condition they settle at.
 - Eight departments have a budget from 50% to 150% (`src/sim/govern.ts`). Services drift towards what their budget is worth over about two weeks; at 100% a state grant covers the staff. Up to two kelurahan can have priority, which moves crews there from the rest of the city.
 - After the seven missions of an area come five more (`secondTerm` in `src/sim/campaign.ts`), with targets set from the city as it then stands. Finished saves from before they existed carry on with them.

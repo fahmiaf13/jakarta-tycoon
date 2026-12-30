@@ -149,6 +149,8 @@ input[type='checkbox'] { accent-color: var(--gold); margin: 0; }
 .reports [data-need] { box-shadow: inset 0 0 0 1px rgb(240 178 60 / 0.45); } .reports [data-need] em { color: var(--gold); }
 .reports li .bar { margin: 7px 0; }
 .projects .reports { margin-top: 4px; }
+.ask { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; margin-top: 10px; } .ask small { grid-column: 1 / -1; color: var(--dim); font-size: 12px; }
+.ask select { min-width: 0; padding: 7px 8px; border: 0; border-radius: 6px; background: var(--bg2); color: var(--text); font: inherit; }
 .projects .icon[aria-pressed='true'] { background: var(--gold); color: #17130a; }
 .crews { display: flex; gap: 4px; margin: 6px 0; }
 .crews button { flex: 1; justify-content: center; }

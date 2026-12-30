@@ -14,6 +14,7 @@ import { MAX_WORKS } from '../sim/projects'
 import { CREWS, HIRE, KINDS, MAX_CREWS, WAGE } from '../sim/desk'
 import { DEPTS, FUND_MAX, FUND_MIN, MAX_FOCUS } from '../sim/govern'
 import { STEPS } from './guide'
+import { FACILITIES } from '../sim/facilities'
 import { DOZE, GROUPS, OVERLAYS, SELECT, sameTool } from './catalogue'
 import { clock, date, delta, int, pct, rp } from './format'
 
@@ -43,8 +44,9 @@ function TopBar({ g, s }: { g: Engine; s: Snapshot }) {
   )
 }
 
+/** Drawing by hand belongs to the sandbox; in the campaign the departments propose and the governor decides. */
 function Toolbar({ g, s }: { g: Engine; s: Snapshot }) {
-  const tool = useUI((u) => u.tool), [open, setOpen] = useState<string | null>(null), inland = useUI((u) => u.snap?.area !== 'classic'), campaign = useUI((u) => u.snap?.mode === 'campaign'), groups = useMemo(() => GROUPS.map((x) => ({ ...x, items: x.items.filter((i) => (campaign ? i.tool.k === 'build' : !inland || i.tool.k !== 'seawall')) })).filter((x) => x.items.length), [inland, campaign]), group = groups.find((x) => x.id === open)
+  const tool = useUI((u) => u.tool), [open, setOpen] = useState<string | null>(null), inland = useUI((u) => u.snap?.area !== 'classic'), groups = useMemo(() => GROUPS.map((x) => ({ ...x, items: x.items.filter((i) => !inland || i.tool.k !== 'seawall') })), [inland]), group = groups.find((x) => x.id === open)
   return (
     <>
       <nav className="tools" aria-label={t('Build')}>
@@ -58,12 +60,11 @@ function Toolbar({ g, s }: { g: Engine; s: Snapshot }) {
           <h2>{t(group.name)}<button className="icon" aria-label={t('Close')} onClick={() => setOpen(null)}><X size={15} /></button></h2>
           <div>
             {group.items.map((it) => {
-              const locked = !!it.def?.unlock && s.mode === 'campaign' && s.stats.pop < it.def.unlock, poor = s.mode === 'campaign' && s.money < it.cost
               return (
-                <button key={it.name} className="item" disabled={locked} aria-pressed={sameTool(tool, it.tool)} onClick={() => g.setTool(sameTool(tool, it.tool) ? { k: 'select' } : it.tool)}>
+                <button key={it.name} className="item" aria-pressed={sameTool(tool, it.tool)} onClick={() => g.setTool(sameTool(tool, it.tool) ? { k: 'select' } : it.tool)}>
                   <i style={it.color ? ({ '--c': it.color } as CSSProperties) : undefined} className={it.color ? 'sw' : ''}><it.icon size={17} /></i>
-                  <span><b>{t(it.name)}</b><small>{locked ? t('Unlocks at {0} residents', int(it.def!.unlock!)) : t(it.desc)}</small></span>
-                  <em className={poor ? 'bad' : ''}>{s.mode === 'sandbox' ? t('Free') : rp(it.cost)}{it.unit && s.mode !== 'sandbox' && <small>/{t(it.unit)}</small>}</em>
+                  <span><b>{t(it.name)}</b><small>{t(it.desc)}</small></span>
+                  <em>{t('Free')}</em>
                 </button>
               )
             })}
@@ -133,20 +134,33 @@ function Budget({ g, s }: { g: Engine; s: Snapshot }) {
 }
 
 const WARD = [['Health', 'health'], ['Education', 'education'], ['Safety', 'police'], ['Fire cover', 'fire'], ['Waste', 'waste'], ['Roads', 'road'], ['Drains', 'drain']] as const
+/** Asks the departments for a public building, here or wherever it helps most. */
+function Ask({ g, s, ward = '' }: { g: Engine; s: Snapshot; ward?: string }) {
+  const [def, setDef] = useState(FACILITIES[0]), L = ward ? FACILITIES.filter((f) => !['university', 'powerplant', 'waterplant'].includes(f)) : FACILITIES, need = DEFS[def].unlock ?? 0, locked = s.stats.pop < need
+  return <div className="ask"><select aria-label={t('Public building')} value={def} onChange={(e) => setDef(e.target.value)}>{L.map((f) => <option key={f} value={f}>{t(DEFS[f].name)}, {rp(DEFS[f].cost)}</option>)}</select><button disabled={locked} onClick={() => g.askSite(def, ward)}>{t('Ask for one')}</button><small>{locked ? t('Unlocks at {0} residents', int(need)) : t(DEFS[def].desc)}</small></div>
+}
 function Projects({ g, s }: { g: Engine; s: Snapshot }) {
   const on = s.projects.filter((p) => p.active), L = s.projects.filter((p) => !p.active).sort((a, b) => Number(b.needed) - Number(a.needed)), full = on.length >= MAX_WORKS, free = s.mode === 'sandbox'
-  const show = (id: number) => <button className="icon" aria-label={t('Show the route')} data-tip={t('Show the route')} aria-pressed={s.route === id} onClick={() => g.showRoute(id)}><Eye size={15} /></button>
+  const show = (id: number, tip = 'Show the route') => <button className="icon" aria-label={t(tip)} data-tip={t(tip)} aria-pressed={s.route === id} onClick={() => g.showRoute(id)}><Eye size={15} /></button>
   return (
     <div className="pad projects">
       <h4>{t('Being built: {0} of {1}', on.length, MAX_WORKS)}</h4>
       <ul className="reports">{on.map((p) => <li key={p.id} className="on"><b>{t(p.title)}<em>{t('{0} days left', p.left)}</em></b><Bar v={1 - p.left / p.days} /><div className="acts">{show(p.id)}</div></li>)}</ul>
-      <h4>{t('Proposals')}</h4>
+      <h4>{t('Public works')}</h4>
       <p className="note">{t('A proposal waits until you decide. Streets are slower while they are being dug up. After a no, the department leaves that place alone for a while.')}</p>
       {!L.length && <p className="dim">{t('Nothing on the table. The departments are drawing.')}</p>}
       <ul className="reports">{L.map((p) => <li key={p.id} data-need={p.needed || undefined}>
         <b>{t(p.title)}{p.needed && <em>{t('Mission')}</em>}</b><p>{t(p.gain)}</p>
         <div className="acts">{show(p.id)}<button onClick={() => g.reject(p.id)}>{t('Reject')}</button><button disabled={full || (!free && s.money < p.cost)} onClick={() => g.approve(p.id)}>{t('Approve')} <small>{rp(p.cost)}, {t('{0} days', p.days)}</small></button></div>
       </li>)}</ul>
+      <h4>{t('Public buildings')}</h4>
+      {s.rising.length > 0 && <ul className="reports">{s.rising.map((b) => <li key={b.id} className="on"><b>{t(DEFS[b.def].name)}<em>{t('Being built')}</em></b><small>{b.place}</small><Bar v={b.prog} /></li>)}</ul>}
+      <p className="note">{t('The departments pick the plot that helps most people. If homes stand on it, the kelurahan will remember on election day.')}</p>
+      <ul className="reports">{[...s.sites].sort((a, b) => Number(b.asked) - Number(a.asked) || Number(b.needed) - Number(a.needed)).map((p) => <li key={p.id} data-need={p.needed || undefined}>
+        <b>{t(DEFS[p.def].name)}{(p.needed || p.asked) && <em>{t(p.needed ? 'Mission' : 'You asked')}</em>}</b><small>{p.place} · {rp(p.cost)}</small><p>{t(p.gain)}.{p.clear > 0 && <span className="bad"> {t('Buildings cleared: {0}, with {1} residents and {2} jobs.', p.clear, int(p.moved), int(p.jobs))}</span>}</p>
+        <div className="acts">{show(p.id, 'Show the plot')}<button onClick={() => g.rejectSite(p.id)}>{t('Reject')}</button><button onClick={() => g.otherSite(p.id)}>{t('Other plot')}</button><button disabled={s.money < p.cost} onClick={() => g.approveSite(p.id)}>{t('Approve')}</button></div>
+      </li>)}</ul>
+      <Ask g={g} s={s} />
     </div>
   )
 }
@@ -180,6 +194,7 @@ function Wards({ g, s }: { g: Engine; s: Snapshot }) {
             <dl className="bars">{WARD.map(([n, k]) => <div key={k}><dt>{t(n)}</dt><dd><Bar v={w[k]} /><b>{pct(w[k])}</b></dd></div>)}</dl>
             <dl className="kv"><div><dt>{t('Would vote for you')}</dt><dd className={s.office.votes[w.name] < 0.5 ? 'bad' : ''}>{pct(s.office.votes[w.name] ?? 0)}</dd></div><div><dt>{t('Flooded days, last 30')}</dt><dd className={w.wet > 2 ? 'bad' : ''}>{w.wet}</dd></div><div><dt>{t('Air pollution')}</dt><dd>{pct(w.pollution)}</dd></div></dl>
             <div className="acts"><button onClick={() => g.goto(w.x, w.z, 260)}><Focus size={14} />{t('Visit')}</button><button aria-pressed={on} disabled={!on && full} onClick={() => g.prioritise(w.name)}>{t(on ? 'End priority' : 'Give priority')}</button></div>
+            <Ask g={g} s={s} ward={w.name} />
           </div>}
         </li>) })}</ul>
     </div>
@@ -214,6 +229,8 @@ function Side({ g, s }: { g: Engine; s: Snapshot }) {
 }
 
 function Inspector({ g, s }: { g: Engine; s: Snapshot }) {
+  // nothing takes a demolition back in the campaign, so it asks once more
+  const [sure, setSure] = useState(-1)
   const b = s.sel; if (!b) return null; const d = DEFS[b.def]
   const status = b.prog < 1 ? t('Under construction, {0}', pct(b.prog)) : b.fire > 0 ? t('On fire') : b.abandon ? t('Abandoned') : b.depth > 0.12 ? t('Flooded, {0} m of water', number(b.depth, 1)) : b.supply < 0.97 ? t('Short of power') : t('Operating')
   return (
@@ -225,7 +242,7 @@ function Inspector({ g, s }: { g: Engine; s: Snapshot }) {
         {!!d.power && <div><dt>{t(d.power < 0 ? 'Generates' : 'Power')}</dt><dd>{Math.abs(d.power).toLocaleString(document.documentElement.lang)} MW</dd></div>}{d.upkeep > 0 && <div><dt>{t('Upkeep')}</dt><dd>{number(d.upkeep, 2)}<small>{t('/day')}</small></dd></div>}
       </dl>
       {d.desc && <p className="desc">{t(d.desc)}</p>}
-      <div className="acts"><button onClick={() => { const [x, z] = [b.x, b.z]; g.setCam('close'); g.goto(x, z, Math.max(30, Math.min(140, d.height * 1.6))) }}><Focus size={15} />{t('Visit')}</button><button className="danger" onClick={() => g.demolish()}><Trash2 size={15} />{t('Demolish')}</button><button className="icon" aria-label={t('Close')} onClick={() => g.select(null)}><X size={16} /></button></div>
+      <div className="acts"><button onClick={() => { const [x, z] = [b.x, b.z]; g.setCam('close'); g.goto(x, z, Math.max(30, Math.min(140, d.height * 1.6))) }}><Focus size={15} />{t('Visit')}</button><button className="danger" onClick={() => { if (s.mode === 'sandbox' || sure === b.id) g.demolish(); else setSure(b.id) }}><Trash2 size={15} />{t(sure === b.id && s.mode === 'campaign' ? 'Demolish for good?' : 'Demolish')}</button><button className="icon" aria-label={t('Close')} onClick={() => g.select(null)}><X size={16} /></button></div>
     </section>
   )
 }
@@ -283,5 +300,5 @@ function Guide({ g }: { g: Engine }) {
 export function Hud({ g }: { g: Engine }) {
   const s = useUI((u) => u.snap), photo = useUI((u) => u.photo); useUI((u) => u.lang); if (!s) return null
   if (photo) return <button className="unphoto" onClick={() => useUI.getState().set({ photo: false })}>{t('Show interface')} <kbd>P</kbd></button>
-  return <div className="hud"><TopBar g={g} s={s} /><Toolbar g={g} s={s} /><Side g={g} s={s} /><Inspector g={g} s={s} /><Views g={g} /><CursorTag /><Guide g={g} /><EventCard g={g} s={s} /><Ballot g={g} s={s} /></div>
+  return <div className="hud"><TopBar g={g} s={s} />{s.mode === 'sandbox' && <Toolbar g={g} s={s} />}<Side g={g} s={s} /><Inspector g={g} s={s} /><Views g={g} /><CursorTag /><Guide g={g} /><EventCard g={g} s={s} /><Ballot g={g} s={s} /></div>
 }

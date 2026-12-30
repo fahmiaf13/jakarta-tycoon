@@ -23,7 +23,7 @@ export const toolOverlay = (t: Tool): OverlayId => {
 /** Turns pointer cells into previews and, on release, into simulation commands. */
 export class Tools {
   group = new THREE.Group(); tool: Tool = { k: 'select' }; rot = 0; hint: Hint | null = null
-  /** a project's route to mark on the map while nothing else is being placed */ route: { cells: number[]; stops: number[]; high: boolean } | null = null
+  /** a project's route to mark on the map while nothing else is being placed */ route: { cells: number[]; stops: number[]; high: boolean; /** a building instead of a line */ site?: { def: string; x: number; z: number; rot: number } } | null = null
   private start: Cell | null = null; private at: Cell | null = null; private tiles: THREE.InstancedMesh; private ring: THREE.Mesh; private ghost: THREE.Mesh | null = null; private ghostKey = ''; private store: ModelStore; private gmat: THREE.MeshStandardMaterial
   private sel: THREE.LineSegments
   constructor(store: ModelStore) {
@@ -76,20 +76,24 @@ export class Tools {
     const b = id === null ? undefined : sim.w.buildings.get(id); this.sel.visible = !!b; if (!b) return
     const { x, z, hx, hz, h } = sim.w.box(b); this.sel.position.set(x, sim.w.h(x, z) + 0.2, z); this.sel.scale.set(hx * 2 + 1.4, Math.max(4, h + 1), hz * 2 + 1.4)
   }
+  /** See-through model of a building that is not there yet, with a ring round what it reaches. */
+  private model(sim: Simulation, def: string, x: number, z: number, rot: number, ok: boolean) {
+    const w = sim.w, d = DEFS[def], [fw, fh] = w.size(d, rot), cx = wx(x) + ((fw - 1) * CELL) / 2, cz = wx(z) + ((fh - 1) * CELL) / 2, y = w.h(cx, cz)
+    if (this.ghostKey !== d.model) { if (this.ghost) this.group.remove(this.ghost); const L = this.store.get(`${d.model}:0`), g = new THREE.BufferGeometry(); g.index = L.geos[2]!.index; g.setAttribute('position', L.geos[2]!.attributes.position); g.setAttribute('normal', L.geos[2]!.attributes.normal); this.ghost = new THREE.Mesh(g, this.gmat); this.ghost.renderOrder = 5; this.ghost.castShadow = false; this.group.add(this.ghost); this.ghostKey = d.model }
+    this.ghost!.visible = true; this.ghost!.position.set(cx, y, cz); this.ghost!.rotation.y = w.yaw({ x, z, rot, def }); this.ghost!.scale.setScalar(w.scale); this.gmat.color.set(ok ? 0xbfe6ff : 0xff8a78); this.gmat.emissive.set(ok ? 0x123a52 : 0x5a140c)
+    const r = d.cover?.[0]?.r ?? (def === 'pump' ? 7 : def === 'pond' ? 6 : 0); if (r) { this.ring.visible = true; this.ring.position.set(cx, y + 1, cz); this.ring.scale.setScalar(r * CELL) }
+  }
   update(sim: Simulation) {
-    const t = this.tool, at = this.at; this.tiles.count = 0; this.ring.visible = false; if (this.ghost) this.ghost.visible = false; this.hint = null; if (t.k === 'select' ? !this.route : !at) return
+    const t = this.tool, at = this.at; this.tiles.count = 0; this.ring.visible = false; if (this.ghost) this.ghost.visible = false; this.hint = null; /* a proposed plot shows through the towers around it */ (this.tiles.material as THREE.Material).depthTest = !(t.k === 'select' && this.route?.site); if (t.k === 'select' ? !this.route : !at) return
     const w = sim.w, m = new THREE.Matrix4(), good = new THREE.Color(0.25, 0.85, 1), bad = new THREE.Color(1, 0.16, 0.1), col = new THREE.Color(); let n = 0
     const put = (x: number, z: number, c: THREE.Color) => { if (n >= 4096) return; const [px, pz] = w.real && w.road[idx(x, z)] && t.k !== 'rail' ? w.node(idx(x, z)) : [wx(x), wx(z)]; m.makeTranslation(px, w.h(px, pz) + 0.35 + (w.rail[idx(x, z)] || t.k === 'rail' ? 10.6 * w.scale : 0), pz); this.tiles.setMatrixAt(n, m); this.tiles.setColorAt(n++, c) }
     if (t.k === 'select' || !at) {
-      const r = this.route!, stop = new THREE.Color(1, 0.62, 0.08), S = new Set(r.stops)
+      const r = this.route!, site = r.site, stop = new THREE.Color(1, 0.62, 0.08), S = new Set(r.stops); if (site) { const [a, b] = w.size(DEFS[site.def], site.rot); for (let k = 0; k < b; k++) for (let j = 0; j < a; j++) put(site.x + j, site.z + k, w.bld[idx(site.x + j, site.z + k)] ? bad : good); this.model(sim, site.def, site.x, site.z, site.rot, true) }
       for (const i of r.cells) { const [px, pz] = w.real && w.road[i] && !r.high ? w.node(i) : [wx(i % N), wx((i / N) | 0)]; m.makeTranslation(px, w.h(px, pz) + 0.5 + (r.high ? 10.6 * w.scale : 0), pz); this.tiles.setMatrixAt(n, m); this.tiles.setColorAt(n++, S.has(i) ? stop : good) }
     } else if (t.k === 'build') {
       const d = DEFS[t.def], [ox, oz] = this.origin(t.def, at[0], at[1]); const [fw, fh] = w.size(d, this.rot), clear = w.canPlace(d, ox, oz, this.rot), access = w.roadNear(ox, oz, fw, fh) >= 0 || t.def === 'pond', ok = clear && access && !sim.locked(d) && (sim.mode === 'sandbox' || sim.money >= d.cost)
       for (let k = 0; k < fh; k++) for (let j = 0; j < fw; j++) if (inside(ox + j, oz + k)) put(ox + j, oz + k, ok ? good : bad)
-      const cx = wx(ox) + ((fw - 1) * CELL) / 2, cz = wx(oz) + ((fh - 1) * CELL) / 2, y = w.h(cx, cz)
-      if (this.ghostKey !== d.model) { if (this.ghost) this.group.remove(this.ghost); const L = this.store.get(`${d.model}:0`), g = new THREE.BufferGeometry(); g.index = L.geos[2]!.index; g.setAttribute('position', L.geos[2]!.attributes.position); g.setAttribute('normal', L.geos[2]!.attributes.normal); this.ghost = new THREE.Mesh(g, this.gmat); this.ghost.renderOrder = 5; this.ghost.castShadow = false; this.group.add(this.ghost); this.ghostKey = d.model }
-      this.ghost!.visible = true; this.ghost!.position.set(cx, y, cz); this.ghost!.rotation.y = w.yaw({ x: ox, z: oz, rot: this.rot, def: t.def }); this.ghost!.scale.setScalar(w.scale); this.gmat.color.set(ok ? 0xbfe6ff : 0xff8a78); this.gmat.emissive.set(ok ? 0x123a52 : 0x5a140c)
-      const r = d.cover?.[0]?.r ?? (t.def === 'pump' ? 7 : t.def === 'pond' ? 6 : 0); if (r) { this.ring.visible = true; this.ring.position.set(cx, y + 1, cz); this.ring.scale.setScalar(r * CELL) }
+      this.model(sim, t.def, ox, oz, this.rot, ok)
       this.hint = { text: !clear ? 'Needs clear, dry land' : !access ? 'Needs road access' : sim.locked(d) ? msg('Unlocks at {0} residents', '#' + d.unlock) : ok ? d.name : 'Not enough money', cost: d.cost, ok }
     } else {
       const c = this.cells(this.start ?? at, at, sim); let cost = 0, ok = true, why = ''; const i0 = idx(at[0], at[1])
