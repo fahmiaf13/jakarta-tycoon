@@ -110,6 +110,8 @@ export class Simulation {
     if (a.m >= 0.5) { a.m = 0; this.traffic.populate(0.5); this.traffic.measure(); this.traffic.refreshField(); this.build(0.5); this.fires(0.5) }
     if (a.d >= 2.4) { a.d -= 2.4; this.daily() }
   }
+  /** How far the current day has run, 0..1. */
+  get dayPart() { return clamp(this.acc.d / 2.4, 0, 1) }
   get trafficAlpha() { return clamp(this.acc.t * 15, 0, 1) }
 
   private build(dt: number) { for (const id of this.pending) { const b = this.w.buildings.get(id); if (!b) { this.pending.delete(id); continue } const d = DEFS[b.def]; b.prog = Math.min(1, b.prog + dt / (5 + d.height * 0.16 + d.w * 1.2)); if (b.prog >= 1) { this.pending.delete(id); this.w.bldV++; b.pop = Math.round((d.pop ?? 0) * 0.35); b.jobs = Math.round((d.jobs ?? 0) * 0.35); if (d.cat !== 'grown') this.note('good', msg('{0} is open.', d.name), [b.x, b.z]) } } }

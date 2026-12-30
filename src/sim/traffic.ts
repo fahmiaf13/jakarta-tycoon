@@ -23,7 +23,7 @@ interface Field { target: number; next: Int8Array; cost: Float32Array; ok: boole
 export class Traffic {
   n = 0; cap = MAXV
   /** share of normal speed the road surface allows, by cell */ rough = new Float32Array(NN).fill(1)
-  type = new Uint8Array(MAXV); cell = new Int32Array(MAXV); din = new Int8Array(MAXV); dout = new Int8Array(MAXV); lane = new Uint8Array(MAXV); off = new Float32Array(MAXV); was = new Float32Array(MAXV); /** place across the road in world units */ lat = new Float32Array(MAXV); s = new Float32Array(MAXV); len = new Float32Array(MAXV); v = new Float32Array(MAXV); fld = new Int16Array(MAXV); wait = new Float32Array(MAXV); age = new Float32Array(MAXV); seed = new Float32Array(MAXV); dwell = new Float32Array(MAXV); job = new Int32Array(MAXV); dying = new Float32Array(MAXV)
+  type = new Uint8Array(MAXV + 1); cell = new Int32Array(MAXV + 1); din = new Int8Array(MAXV + 1); dout = new Int8Array(MAXV + 1); lane = new Uint8Array(MAXV + 1); off = new Float32Array(MAXV + 1); was = new Float32Array(MAXV + 1); /** place across the road in world units */ lat = new Float32Array(MAXV + 1); s = new Float32Array(MAXV + 1); len = new Float32Array(MAXV + 1); v = new Float32Array(MAXV + 1); fld = new Int16Array(MAXV + 1); wait = new Float32Array(MAXV + 1); age = new Float32Array(MAXV + 1); seed = new Float32Array(MAXV + 1); dwell = new Float32Array(MAXV + 1); job = new Int32Array(MAXV + 1); dying = new Float32Array(MAXV + 1)
   /** render state: previous & current x,y,z,heading */
   a = new Float32Array(MAXV * 4); b = new Float32Array(MAXV * 4)
   private q = new Map<number, number[]>()
@@ -119,6 +119,10 @@ export class Traffic {
     else if (b === opp(a)) { const an = t * Math.PI, e = 6 + Math.sin(an) * 3; X = x + ax * (-10 + e * Math.sin(an) * 1.6) + lx * of * Math.cos(an); Z = z + az * (-10 + e * Math.sin(an) * 1.6) + lz * of * Math.cos(an); H = Math.atan2(ax, az) - an }
     else { const cX = x + lx * of + mx * of, cZ = z + lz * of + mz * of, w = 0.7071, u = 1 - t, q = u * u + 2 * u * t * w + t * t; X = (u * u * p0x + 2 * u * t * w * cX + t * t * p1x) / q; Z = (u * u * p0z + 2 * u * t * w * cZ + t * t * p1z) / q; const h0 = Math.atan2(ax, az); let dh = Math.atan2(bx, bz) - h0; if (dh > Math.PI) dh -= 6.28319; if (dh < -Math.PI) dh += 6.28319; H = h0 + dh * t }
     o[k] = X; o[k + 1] = this.w.h(X, Z) + 0.03; o[k + 2] = Z; o[k + 3] = H + this.steer(i, t, 1)
+  }
+  /** Where a vehicle that is not part of the traffic would be: `t` of the way through cell `c`, heading `a` in and `b` out, `across` world units from the middle at full street width. */
+  ghost(c: number, a: number, b: number, t: number, across: number, o: Float32Array, k = 0) {
+    const i = MAXV; this.type[i] = 0; this.cell[i] = c; this.din[i] = a; this.dout[i] = b; this.off[i] = this.was[i] = across; this.len[i] = this.w.real ? this.span(i, c, a, b) : CELL; this.s[i] = t * this.len[i]; this.pose(i, o, k)
   }
   /** What a road user from a residential street tends to drive in Jakarta: two wheels first. */
   private pickType() { const r = Math.random(); return r < 0.2 ? 6 : r < 0.29 ? 7 : r < 0.41 ? 8 : r < 0.46 ? 9 : r < 0.66 ? 0 : r < 0.74 ? 1 : r < 0.81 ? 2 : r < 0.86 ? 3 : r < 0.92 ? 4 : r < 0.95 ? 5 : r < 0.975 ? 10 : r < 0.99 ? 11 : 12 }

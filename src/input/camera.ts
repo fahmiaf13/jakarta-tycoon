@@ -31,6 +31,10 @@ export class CameraRig {
   get aim() { return this.goal }
   setMode(m: CamMode) { const p = MODES[m]; this.mode = m; this.goal.fov = p.fov; this.goal.pitch = p.pitch[0]; this.goal.span = p.span[0]; if (m === 'iso') this.goal.yaw = Math.round((this.goal.yaw - Math.PI / 4) / (Math.PI / 2)) * (Math.PI / 2) + Math.PI / 4 }
   goto(x: number, z: number, span?: number) { this.goal.x = x; this.goal.z = z; if (span) this.goal.span = clamp(span, MODES[this.mode].span[1], MODES[this.mode].span[2]) }
+  /** Go to a spot on the street and turn, no further than needed, until no building stands in the way. */
+  watch(x: number, z: number, span: number) {
+    this.goto(x, z, span); const n = this.mode === 'iso' ? 4 : 8, y0 = this.goal.yaw; let best = 9; for (let k = 0; k < n; k++) { const turn = ((k & 1 ? 1 : -1) * ((k + 1) >> 1) * Math.PI * 2) / n, v = this.world.hidden(x, z, y0 + turn, this.goal.pitch) + k * 0.01; if (v < best) { best = v; this.goal.yaw = y0 + turn } }
+  }
   /** Jump without easing (menu, loading, tests). */
   snap(s: Partial<typeof this.goal>) { Object.assign(this.goal, s); Object.assign(this.cur, this.goal) }
   rotate(dx: number, dy: number) { this.goal.yaw -= dx * 0.005; if (this.mode !== 'iso') { const p = MODES[this.mode].pitch; this.goal.pitch = clamp(this.goal.pitch + dy * 0.004, p[1], p[2]) } }

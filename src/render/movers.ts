@@ -6,6 +6,8 @@ import { VT } from '../sim/traffic'
 import { hash2 } from '../core/rng'
 import type { Ribbon } from '../world/real'
 import { PEDS, VEHICLES, buildGeo } from './models'
+import { Pool } from './pool'
+import { Scenes } from './scenes'
 import { U, makeDepth, makeUber, makeWalkerDepth } from './uber'
 
 const PAINT = [0xf2f2ee, 0xe9e9e4, 0x1b1d20, 0x24272b, 0x9ba0a4, 0x7b8084, 0xc9ccce, 0x8a1c1c, 0x1f3d66, 0x5a4a3a, 0xb8a070, 0x2f4a3a]
@@ -14,29 +16,6 @@ const SHIRT = [0xd8c8b0, 0x8a3a3a, 0x3a5a8a, 0xe8e4da, 0x4a7a5a, 0xc98a3a, 0x7a4
 
 /** Index of the school pupil in PEDS, drawn at child height. */
 const PUPIL = 2
-
-/** One dynamic instanced mesh per model and LOD; matrices are rewritten each frame. */
-class Pool {
-  mesh: THREE.InstancedMesh; n = 0; private data: THREE.InstancedBufferAttribute; private tint: THREE.InstancedBufferAttribute
-  constructor(geo: THREE.BufferGeometry, mat: THREE.Material, depth: THREE.Material, cap: number) {
-    this.mesh = new THREE.InstancedMesh(geo, mat, cap); this.mesh.frustumCulled = false; this.mesh.castShadow = true; this.mesh.receiveShadow = true; this.mesh.customDepthMaterial = depth
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-    this.data = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(THREE.DynamicDrawUsage); this.tint = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3).setUsage(THREE.DynamicDrawUsage)
-    geo.setAttribute('iData', this.data); geo.setAttribute('iTint', this.tint)
-  }
-  push(x: number, y: number, z: number, h: number, seed: number, b: number, tint: number, s = 1, c2 = 0) {
-    if (this.n >= this.mesh.instanceMatrix.count) return
-    const o = this.n * 16, m = this.mesh.instanceMatrix.array as Float32Array, c = Math.cos(h) * s, q = Math.sin(h) * s
-    m[o] = c; m[o + 1] = 0; m[o + 2] = -q; m[o + 3] = 0; m[o + 4] = 0; m[o + 5] = s; m[o + 6] = 0; m[o + 7] = 0; m[o + 8] = q; m[o + 9] = 0; m[o + 10] = c; m[o + 11] = 0; m[o + 12] = x; m[o + 13] = y; m[o + 14] = z; m[o + 15] = 1
-    const d = this.data.array as Float32Array, t = this.tint.array as Float32Array, k = this.n
-    d[k * 4] = seed; d[k * 4 + 1] = b; d[k * 4 + 2] = c2; d[k * 4 + 3] = 0; t[k * 3] = ((tint >> 16) & 255) / 255; t[k * 3 + 1] = ((tint >> 8) & 255) / 255; t[k * 3 + 2] = (tint & 255) / 255
-    this.n++
-  }
-  flush() {
-    const n = this.n; this.mesh.count = n; this.mesh.visible = n > 0; this.n = 0; if (!n) return
-    for (const [a, k] of [[this.mesh.instanceMatrix, 16], [this.data, 4], [this.tint, 3]] as [THREE.InstancedBufferAttribute, number][]) { a.clearUpdateRanges(); a.addUpdateRange(0, n * k); a.needsUpdate = true }
-  }
-}
 
 /** Size of a vehicle near the rim of the map: it shrinks away before the asphalt ends. */
 const rim = (x: number, z: number) => Math.max(0, Math.min(1, (HALF - 5 - Math.max(Math.abs(x), Math.abs(z))) / 9))
@@ -54,8 +33,9 @@ export class Movers {
   group = new THREE.Group(); peds: Ped[] = []; pedCap = 200; private pools: Pool[][] = []; private trains: Pool[][] = []; private walkers: Pool[][] = []; private beams: THREE.InstancedMesh; private pt = { x: 0, y: 0, z: 0, h: 0 }
   private fr = new THREE.Frustum(); private pm = new THREE.Matrix4(); private sp = new THREE.Sphere()
   drawn = 0; private toll: Chain[] = []; private tollOf: unknown = null; private tollT = 0
+  private scenes = new Scenes()
   constructor() {
-    const mat = makeUber('solid'), wm = makeUber('walker'), dep = makeDepth(), add = (p: Pool) => { this.group.add(p.mesh); return p }
+    this.group.add(this.scenes.group); const mat = makeUber('solid'), wm = makeUber('walker'), dep = makeDepth(), add = (p: Pool) => { this.group.add(p.mesh); return p }
     for (const k of VT) { const cap = k === 'motor' || k === 'mpv' ? 420 : 240; this.pools.push([0, 1, 2].map((l) => add(new Pool(buildGeo(VEHICLES[k], 0, l).geo, mat, dep, cap)))) }
     for (const k of ['mrt', 'lrt', 'krl']) this.trains.push([0, 1].map((l) => add(new Pool(buildGeo(VEHICLES[k], 0, l).geo, mat, dep, 120))))
     // walkers use iData.y as gait speed, so their shadows must not read it as a clip height
@@ -93,6 +73,7 @@ export class Movers {
       for (let c = 0; c < n; c++) { const q = s + (c - (n - 1) / 2) * CAR * sc; if (q < CAR * sc * 0.5 || q > l.len - CAR * sc * 0.4) continue /* in the tunnel or past the edge */; sim.transit.sample(l, q, this.pt, dir); const p = this.pt; S.center.set(p.x, p.y, p.z); S.radius = 14; if (!this.fr.intersectsSphere(S)) continue; const D = Math.hypot(p.x - C.x, p.y - C.y, p.z - C.z); this.trains[l.kind - 1][D < d1 * 1.4 ? 0 : 1].push(p.x, p.y, p.z, dir > 0 ? p.h : p.h + Math.PI, 0.4, 999, 0xffffff, sc) }
     }
     this.walk(sim, cam, focus, dt, d1, 24 * zoom)
+    this.scenes.update(sim, cam, this.fr, dt, zoom, this.pools, this.walkers); this.scenes.flush()
     for (const a of this.pools) for (const p of a) p.flush(); for (const a of this.trains) for (const p of a) p.flush(); for (const a of this.walkers) for (const p of a) p.flush()
   }
 
@@ -126,5 +107,5 @@ export class Movers {
     this.walkers[p.kind][Math.hypot(X - cam.position.x, Y - cam.position.y, Z - cam.position.z) < near ? 0 : 1].push(X, Y, Z, Math.atan2(x1 - x0, z1 - z0), p.seed, run > 0 ? p.v / size * w.scale : 0, SHIRT[(p.seed * SHIRT.length) | 0], size, (p.seed * 5.7) % 1)
   }
   private walkable(w: Simulation['w'], x: number, z: number) { if (w.real && inside(x, z) && (w.real.ramp[idx(x, z)] || w.section(idx(x, z))[2] > 0.5)) return false; return inside(x, z) && w.road[idx(x, z)] > 0 && w.road[idx(x, z)] !== 4 }
-  shadows(on: boolean) { for (const a of [...this.pools, ...this.trains, ...this.walkers]) for (const p of a) p.mesh.castShadow = on; }
+  shadows(on: boolean) { this.scenes.shadows(on); for (const a of [...this.pools, ...this.trains, ...this.walkers]) for (const p of a) p.mesh.castShadow = on; }
 }

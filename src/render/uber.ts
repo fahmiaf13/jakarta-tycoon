@@ -54,15 +54,16 @@ THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
   gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor + uSunCol * ss * .35, clamp(ff, 0., 1.)); }
 #endif`
 
-/** Walk cycle. aMat.y = limb id (1/2 legs, 3/4 arms, 5 skirt), aMat.z = stride %, iData.y = pace in m/s (0 = standing). */
+/** Walk cycle. aMat.y = limb id (1/2 legs, 3/4 arms, 5 skirt), aMat.z = stride %, iData.y = pace in m/s (0 = standing, below 0 = bent over work). */
 const WALKFN = /* glsl */ `
 void rotAt(inout vec3 p, inout vec3 n, float y0, float a){ float c = cos(a), s = sin(a), y = p.y - y0, z = p.z; p.y = y0 + y * c + z * s; p.z = z * c - y * s; n = vec3(n.x, n.y * c + n.z * s, n.z * c - n.y * s); }
 void pose(inout vec3 p, inout vec3 n){
-  float id = aMat.y, on = step(.01, iData.y), amp = on * (aMat.z > .5 ? aMat.z / 100. : 1.), ph = uTime * 4.6 * iData.y + iData.x * 40., s1 = sin(ph), c1 = cos(ph);
+  float id = aMat.y, on = step(.01, iData.y), wk = step(iData.y, -.01), amp = on * (aMat.z > .5 ? aMat.z / 100. : 1.), ph = uTime * 4.6 * iData.y + iData.x * 40., s1 = sin(ph), c1 = cos(ph);
   float sg = id < 1.5 || id > 3.5 ? 1. : -1.;
   if (id > .5 && id < 2.5) { rotAt(p, n, .48, -(1. - smoothstep(.41, .55, p.y)) * amp * (.05 + .95 * max(0., sg * c1))); rotAt(p, n, .86, sg * s1 * .42 * amp); }
   else if (id > 2.5 && id < 4.5) { rotAt(p, n, 1.1, (1. - smoothstep(1.03, 1.17, p.y)) * (.16 + .3 * on * (.6 + .6 * sg * s1))); rotAt(p, n, 1.37, sg * s1 * .46 * on); }
   else if (id > 4.5) { float w = 1. - smoothstep(.1, .9, p.y); p.z *= 1. + w * .75 * abs(s1) * on; p.x *= 1. + w * .06 * s1 * on; }
+  if (wk > .5) { float w = sin(uTime * 3.2 + iData.x * 40.); if (id > 2.5 && id < 4.5) rotAt(p, n, 1.37, .62 + .2 * w); if (id < .5 || (id > 2.5 && id < 4.5)) rotAt(p, n, .9, -smoothstep(.82, 1.02, p.y) * (.24 + .07 * w)); }
   p.y -= .86 * (1. - cos(.42 * s1)) * on; p.x += s1 * .012 * on;
 }
 `

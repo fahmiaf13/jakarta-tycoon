@@ -29,6 +29,12 @@ export class World {
   /** On a real map: which neighbours a street cell joins, and which cells the player has changed since. */
   link = new Uint8Array(NN); mod = new Uint8Array(NN); live = new Map<number, Building>()
   /** Kelurahan on the mapped areas, the district's own name on the invented map. */
+  /** Share of a street spot that buildings hide from a camera at this heading and tilt. */
+  hidden(X: number, Z: number, yaw: number, pitch: number) {
+    const sx = Math.sin(yaw), cz = Math.cos(yaw), up = Math.tan(pitch); let n = 0
+    for (const o of [-14, 0, 14]) { const x0 = X + cz * o, z0 = Z - sx * o, y0 = this.h(x0, z0) + 1; for (let d = 6; d < 340; d += 7) { const x = Math.floor((x0 + sx * d + HALF) / CELL), z = Math.floor((z0 + cz * d + HALF) / CELL); if (!inside(x, z)) break; const b = this.buildings.get(this.bld[idx(x, z)]); if (b && this.h(x0 + sx * d, z0 + cz * d) + this.box(b).h > y0 + d * up) { n++; break } } }
+    return n / 3
+  }
   placeName(i: number) { const m = this.real ?? cityMap(this.area); return m?.names[m.place[i]] || DISTRICT_NAMES[this.district[i]] }
   buildings = new Map<number, Building>(); nextId = 1
   /** bumped whenever roads/rail/zones change so dependants can rebuild */

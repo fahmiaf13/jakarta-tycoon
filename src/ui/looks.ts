@@ -22,3 +22,6 @@ export const MISSION_LOOK: Record<string, Look> = {
   corridor: WORK_LOOK.busway, dry: look('flood', Waves), housing: look('fire', Home), link: WORK_LOOK.rail, industry: look('works', Factory), people: look('people', Heart), bay: look('flood', Waves), work: look('works', Briefcase), breathe: PARK_LOOK,
   'term2-ride': WORK_LOOK.busway, 'term2-dry': look('flood', Waves), 'term2-green': PARK_LOOK, 'term2-safe': look('police', Shield), 'term2-legacy': CITY_LOOK,
 }
+
+/** Width of the view, in world units, that shows a crew at work. */
+export const SCENE = 48

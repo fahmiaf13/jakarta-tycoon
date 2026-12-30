@@ -82,6 +82,18 @@ function collar(b: B, col: number, flag = 0) {
 }
 function strap(b: B, x0: number, x1: number, col: number) { b.mat(M.FABRIC, col); for (const z of [1, -1]) { const p: V3[] = [[x0, 1.425, z * 0.06], [x0 * 0.7 + x1 * 0.3, 1.3, z * 0.132], [x0 * 0.35 + x1 * 0.65, 1.12, z * 0.13], [x1, 0.96, z * 0.09]]; for (let i = 0; i < 3; i++) b.tube(p[i], p[i + 1], 0.013, 5) } }
 
+function helmet(b: B, col: number) { b.mat(M.PLASTIC, col); body(b, [[1.668, 0.098, 0.12, 0, 0.004], [1.682, 0.094, 0.115, 0, 0.002], [1.73, 0.086, 0.104], [1.775, 0.056, 0.068], [1.79, 0.012, 0.014]], 18) }
+function cap(b: B, col: number) { b.mat(M.FABRIC, col); body(b, [[1.668, 0.082, 0.1], [1.7, 0.084, 0.102], [1.74, 0.07, 0.086], [1.765, 0.03, 0.038]], 16); b.box(0, 1.67, 0.13, 0.13, 0.012, 0.09, 'fblrtd') }
+/** Reflective bands round the chest. */
+function bands(b: B, w: number) { b.mat(M.FABRIC, 0xe6ecd0); for (const y of [1.08, 1.24]) body(b, [[y, 0.18 * w, 0.128, 0, 0.004], [y + 0.04, 0.181 * w, 0.128, 0, 0.004]], 22, 0.9) }
+/** City workers who come when a report is answered: sweeper, road worker, officer, medic. */
+export const CREW: ((b: B) => void)[] = [
+  (b) => { figure(b, { top: 0xf0641a, sleeve: 'long', legs: 'trousers', leg: 0xe85c16, legFlag: 0, shoe: 0x1c1d1e, slim: 1.02 }); head(b); hair(b, 0x15100d, 1.69, 1.632, 1.555); bands(b, 1.02); cap(b, 0xf0641a) },
+  (b) => { figure(b, { top: 0xd8dc2a, sleeve: 'long', legs: 'trousers', leg: 0x2b3f63, legFlag: 0, shoe: 0x5a4026, slim: 1.05 }); head(b); hair(b, 0x15100d, 1.69, 1.632, 1.555); bands(b, 1.05); helmet(b, 0xf2f2ec) },
+  (b) => { figure(b, { top: 0x8c7a5a, sleeve: 'short', tuck: true, legs: 'trousers', leg: 0x4a3a28, legFlag: 0, shoe: 0x121212, slim: 1.05 }); head(b); hair(b, 0x15100d, 1.69, 1.632, 1.555); cap(b, 0x3a2f22) },
+  (b) => { figure(b, { top: 0xf4f6f6, sleeve: 'long', legs: 'trousers', leg: 0x2f7f78, legFlag: 0, shoe: 0xe8e8e4, slim: 0.96 }); head(b); hijab(b) },
+]
+
 /** Pedestrian types; per-person skin, trousers, shirt and scarf colours come from instance data. */
 export const PEOPLE: ((b: B) => void)[] = [
   // t-shirt and jeans

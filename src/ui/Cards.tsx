@@ -34,7 +34,7 @@ export function SiteCard({ g, s, p }: P<Snapshot['sites'][number]>) {
 export function ReportCard({ g, s, p }: P<Snapshot['desk']['reports'][number]>) {
   const k = KINDS[p.kind], none = s.desk.busy >= s.desk.crews
   return <Card id={'r' + p.id} look={REPORT_LOOK[p.kind]} title={t(k.title)} tag={p.left ? t('{0} days left', p.left) : t(SEV[p.sev])} sub={p.left ? p.ward : `${p.ward} · ${rp(p.cost)}, ${t('{0} days', p.days)}`} on={p.left > 0} sev={p.sev}><p>{t(k.text)}</p>
-    <div className="acts"><button className="icon" aria-label={t('Visit')} title={t('Visit')} disabled={!p.at} onClick={() => p.at && g.goto(p.at[0], p.at[1], 260)}><Focus size={14} /></button>{p.left ? <button onClick={() => g.sendCrew(p.id)}>{t('Call the crew back')}</button> : <button className="yes" disabled={none || s.money < p.cost} onClick={() => g.sendCrew(p.id)}><Users size={14} />{t(none ? 'Every crew is out' : 'Send a crew')}</button>}</div></Card>
+    <div className="acts"><button className="icon" aria-label={t('Visit')} title={t('Visit')} disabled={!p.at} onClick={() => p.at && g.watch(p.at[0], p.at[1])}><Focus size={14} /></button>{p.left ? <button onClick={() => g.sendCrew(p.id)}>{t('Call the crew back')}</button> : <button className="yes" disabled={none || s.money < p.cost} onClick={() => g.sendCrew(p.id)}><Users size={14} />{t(none ? 'Every crew is out' : 'Send a crew')}</button>}</div></Card>
 }
 
 /** Asks the departments for a public building, here or wherever it helps most. */
