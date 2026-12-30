@@ -27,6 +27,8 @@ export class CameraRig {
   setWorld(w: World) { this.world = w }
   get span() { return this.cur.span }
   get yaw() { return this.cur.yaw }
+  /** Where the player has asked the view to go, before it eases there. */
+  get aim() { return this.goal }
   setMode(m: CamMode) { const p = MODES[m]; this.mode = m; this.goal.fov = p.fov; this.goal.pitch = p.pitch[0]; this.goal.span = p.span[0]; if (m === 'iso') this.goal.yaw = Math.round((this.goal.yaw - Math.PI / 4) / (Math.PI / 2)) * (Math.PI / 2) + Math.PI / 4 }
   goto(x: number, z: number, span?: number) { this.goal.x = x; this.goal.z = z; if (span) this.goal.span = clamp(span, MODES[this.mode].span[1], MODES[this.mode].span[2]) }
   /** Jump without easing (menu, loading, tests). */

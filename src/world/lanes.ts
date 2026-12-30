@@ -17,7 +17,7 @@ const RANK = [0, 1, 1, 2, 2, 3, 3, 9, 9]
 
 /** Fits every move through a cell onto the streets as drawn, so vehicles stay on the asphalt, in lane, and join up from cell to cell. */
 export class Lanes {
-  private w: World; private L: Line[]; private base: number[] = []; private owner: Int32Array; private grid = new Map<number, number[]>(); private meet = new Map<number, number[]>(); private gates = new Map<number, Gate>(); private courses = new Map<number, Course>()
+  private w: World; private L: Line[]; private base: number[] = []; private owner: Int32Array; private grid = new Map<number, number[]>(); private meet = new Map<number, number[]>(); private gates = new Map<number, Gate>(); private fitted = new Map<number, Gate>(); private courses = new Map<number, Course>()
   constructor(w: World) {
     this.w = w; this.L = streets(w.real!).filter((l) => l.own[0].cls >= 1 && l.own[0].cls <= 8 && l.own[0].cls !== 7); let n = 0; for (const l of this.L) { this.base.push(n); n += l.x.length } this.owner = new Int32Array(n); const at = new Map<string, number[]>()
     this.L.forEach((l, q) => {
@@ -26,11 +26,11 @@ export class Lanes {
       let v = 0; for (let k = 0; k * 2 < l.raw.length; k++) { while (v + 1 < l.at.length && Math.abs(l.at[v + 1] - k) <= Math.abs(l.at[v] - k)) v++; const key = `${Math.round(l.raw[k * 2] * 8)},${Math.round(l.raw[k * 2 + 1] * 8)}`, a = at.get(key); if (a) a.push(B + v); else at.set(key, [B + v]) }
     })
     for (const a of at.values()) if (a.length > 1) for (const v of a) { const m = this.meet.get(v) ?? []; for (const o of a) if (o !== v && !m.includes(o)) m.push(o); this.meet.set(v, m) }
-    for (let i = 0; i + 3 < MOVED.length; i += 4) { const l = this.L[MOVED[i + 1]], c = MOVED[i] >> 2, d = MOVED[i] & 3, x = (c % N) + DX[d], z = ((c / N) | 0) + DZ[d]; if (l && !w.mod[c] && inside(x, z) && !w.mod[idx(x, z)]) this.gates.set(c * 8 + d * 2, this.at(MOVED[i + 1], MOVED[i + 2] / 10, MOVED[i + 3])) }
+    for (let i = 0; i + 3 < MOVED.length; i += 4) { const l = this.L[MOVED[i + 1]], c = MOVED[i] >> 2, d = MOVED[i] & 3, x = (c % N) + DX[d], z = ((c / N) | 0) + DZ[d]; if (l && inside(x, z)) this.fitted.set(c * 8 + d * 2, this.at(MOVED[i + 1], MOVED[i + 2] / 10, MOVED[i + 3])) }
   }
   private bucket(x: number, z: number) { return Math.floor((z + HALF) / BUCKET) * 4096 + Math.floor((x + HALF) / BUCKET) }
   /** Forget everything fitted so far; the player changed a street. */
-  clear() { this.courses.clear(); for (const k of this.gates.keys()) { const c = k >> 3, d = (k >> 1) & 3, x = (c % N) + DX[d], z = ((c / N) | 0) + DZ[d]; if (this.w.mod[c] || (inside(x, z) && this.w.mod[idx(x, z)])) this.gates.delete(k) } }
+  clear() { this.courses.clear(); for (const k of this.gates.keys()) { const c = k >> 3, d = (k >> 1) & 3, x = (c % N) + DX[d], z = ((c / N) | 0) + DZ[d]; if (this.gates.get(k)!.line < 0 || this.w.mod[c] || (inside(x, z) && this.w.mod[idx(x, z)])) this.gates.delete(k) } }
 
   /** Point `s` along a street, facing `dir`: x, z, rise, heading, near edge of the driving side, its width. */
   private on(q: number, s: number, dir: number): [number, number, number, number, number, number, number, number] {
@@ -38,7 +38,7 @@ export class Lanes {
     return [f(l.x), f(l.z), f(l.y), Math.atan2(-nz, nx), r.cls === 8 && r.one ? 0 : r.one ? -w / 2 : 0, r.cls === 8 && r.one ? 0 : r.one ? w : w / 2, nx, nz]
   }
   private gate(c: number, d: number, bus: boolean): Gate {
-    const key = c * 8 + d * 2 + (bus ? 1 : 0), old = this.gates.get(key); if (old) return old; const g = this.options(c, d, bus)[0][1]; this.gates.set(key, g); return g
+    const key = c * 8 + d * 2 + (bus ? 1 : 0), old = this.gates.get(key); if (old) return old; const x = (c % N) + DX[d], z = ((c / N) | 0) + DZ[d], kept = !this.w.mod[c] && inside(x, z) && !this.w.mod[idx(x, z)] && this.fitted.get(key), g = kept || this.options(c, d, bus)[0][1]; this.gates.set(key, g); return g
   }
   /** Places where traffic could cross from cell `c` in direction `d`, best first, each with how far it strays from the mapped line. */
   private options(c: number, d: number, bus: boolean): [number, Gate][] {

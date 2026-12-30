@@ -1,6 +1,6 @@
 # Jakarta: Metropolis Rising
 
-A 3D city-building game set in Jakarta, running in the browser on WebGL 2. Run the capital through a seven-mission campaign, or build freely in sandbox mode.
+A 3D city-building game set in Jakarta, running in the browser on WebGL 2. Run the capital through a twelve-mission campaign, or build freely in sandbox mode.
 
 ```sh
 pnpm install
@@ -21,9 +21,21 @@ Needs a browser with WebGL 2 and hardware acceleration.
 | `F1` to `F4` | Isometric, free orbit, street level, district |
 | Double-click a building | Visit it at street level |
 | `R` / `B` / `Esc` | Rotate building, bulldoze, cancel |
+| `Z`, `Ctrl`/`Cmd` + `Z` | Undo, up to 20 actions, money included |
 | `Space`, `1` `2` `3` | Pause, speed |
 | `P` | Hide the interface |
 | `M` | Mute |
+
+## Policies, events and missions
+
+- Up to three policies run at once (`src/sim/policy.ts`). Each changes traffic, transit, happiness, pollution, flooding or the budget.
+- An event arrives every 22 to 40 days in the campaign (`src/sim/events.ts`). Some answers start a situation that lasts several days.
+- After the seven missions of an area come five more (`secondTerm` in `src/sim/campaign.ts`), with targets set from the city as it then stands. Finished saves from before they existed carry on with them.
+- A first campaign opens with nine short lessons (`src/ui/guide.ts`). They can be skipped, and replayed from the pause menu.
+
+## Languages
+
+The interface is in English and Indonesian. English text is the key: `t('…')` looks it up in `src/core/id.ts` and falls back to English. The simulation stores messages with `msg('… {0}', value)`, so news already in a save follows the language too.
 
 ## How it is put together
 
@@ -32,7 +44,8 @@ The simulation knows nothing about React or Three.js. It advances in fixed steps
 | Path | Role |
 | --- | --- |
 | `src/world` | Map state in typed arrays, building catalogue, city generator, baked maps |
-| `src/sim` | Traffic (15 Hz), flood (4 Hz), transit, weather, economy, growth, campaign |
+| `src/core` | Constants, maths and the two languages |
+| `src/sim` | Traffic (15 Hz), flood (4 Hz), transit, weather, economy, growth, policies, events, campaign, undo |
 | `src/render` | Materials, procedural models, instancing and LOD, sky, water, post-processing |
 | `src/input` | Camera rig and construction tools |
 | `src/ui` | React interface, fed by a Zustand snapshot four times a second |

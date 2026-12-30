@@ -19,6 +19,7 @@ import { CameraRig, type CamMode } from './input/camera'
 import { Tools, pickBuilding, pickGround, toCell, toolOverlay, type Tool } from './input/tools'
 import { useUI, type Snapshot } from './ui/store'
 import * as db from './save/db'
+import { probe, STEPS, type Probe } from './ui/guide'
 import { Sound, type Cue } from './audio/sound'
 
 /** Sound of a finished build gesture; anything not listed lands like a building. */
@@ -66,17 +67,24 @@ export class Engine {
     catch (e) { console.error(e); this.toast('That city could not be opened'); ui.set({ screen: 'menu' }); return false }
     finally { this.loadingCity = false }
   }
-  newGame(mode: Mode) { return this.swap(async () => { const a = useUI.getState().area; if (a === 'selatan') await loadReal(); const s = new Simulation(mode, generate(a)); s.bootstrap(); return s }, mode === 'campaign' ? 'Swearing in the governor' : 'Unrolling a blank permit') }
-  loadGame(slot: string) { return this.swap(() => db.load(slot), 'Reopening the city') }
+  async newGame(mode: Mode) { useUI.getState().set({ guide: -1 }); const ok = await this.swap(async () => { const a = useUI.getState().area; if (a === 'selatan') await loadReal(); const s = new Simulation(mode, generate(a)); s.bootstrap(); return s }, mode === 'campaign' ? 'Swearing in the governor' : 'Unrolling a blank permit'); if (ok && mode === 'campaign' && !useUI.getState().taught) this.teach(0); return ok }
+  loadGame(slot: string) { useUI.getState().set({ guide: -1 }); return this.swap(() => db.load(slot), 'Reopening the city') }
   private get auto() { const a = this.sim.w.area; return `auto-${this.sim.mode}${a === 'classic' ? '' : `-${a}`}` }
   async saveGame(slot: string) { try { await db.save(slot, this.sim); useUI.getState().set({ saved: Date.now() }); if (!slot.startsWith('auto')) { this.toast('City saved'); this.sound.cue('saved') } } catch (e) { console.error(e); this.toast('Saving failed: browser storage is unavailable') } }
-  async toMenu() { await this.saveGame(this.auto); this.setTool({ k: 'select' }); this.setOverlay('none'); this.menuShot(); this.select(null); useUI.getState().set({ screen: 'menu', paused: false }) }
+  async toMenu() { await this.saveGame(this.auto); this.setTool({ k: 'select' }); this.setOverlay('none'); this.menuShot(); this.select(null); useUI.getState().set({ screen: 'menu', paused: false, guide: -1 }) }
   toast(text: string) { useUI.getState().set({ toast: { text, id: performance.now() } }) }
 
   // ---- commands from the UI ----
   setTool(t: Tool) { this.tools.setTool(t); useUI.getState().set({ tool: t, hint: null }); if (t.k !== 'select') this.select(null); const o = toolOverlay(t); this.overlay.set(o === 'none' ? this.userOverlay : o) }
   setOverlay(o: OverlayId) { this.userOverlay = o; this.overlay.set(o); useUI.getState().set({ overlay: o }) }
   setCam(m: CamMode) { this.rig.setMode(m); useUI.getState().set({ cam: m }) }
+  get userOverlayId() { return this.userOverlay }
+  undo() { if (!this.sim.canUndo) return; const e = this.sim.undo(); if (e) { this.toast(e); this.sound.cue('error') } else { this.toast('Undone'); this.sound.cue('zone'); if (this.selId !== null && !this.sim.w.buildings.has(this.selId)) this.select(null) } this.push() }
+  policy(id: string) { const e = this.sim.policy(id); if (e) { this.toast(e); this.sound.cue('error') } else this.sound.cue('zone'); this.push() }
+  private lesson: Probe | null = null
+  /** Move the lessons on, or end them with −1. */
+  teach(n: number) { this.lesson = n >= 0 && n < STEPS.length ? probe(this) : null; useUI.getState().set(this.lesson ? { guide: n } : { guide: -1, taught: true }) }
+  private lessons() { const n = useUI.getState().guide; if (n < 0 || !this.lesson) return; if (STEPS[n].done(probe(this), this.lesson)) this.teach(n + 1) }
   setSpeed(s: number) { this.sim.speed = s; this.push() }
   setTax(i: number, v: number) { this.sim.tax[i] = v; this.push() }
   setHour(h: number | null) { this.sim.lockHour = h !== null; if (h !== null) this.sim.hour = h; this.push() }
@@ -84,7 +92,7 @@ export class Engine {
   choose(i: number) { const e = this.sim.event; if (!e) return; this.sim.event = null; e.choices[i].run(this.sim); this.push() }
   goto(x: number, z: number, span = 260) { this.rig.goto(wx(x), wx(z), span) }
   select(id: number | null) { this.selId = id; this.tools?.select(this.sim, id); this.push() }
-  demolish() { if (this.selId === null) return; const b = this.sim.w.buildings.get(this.selId); if (!b) return; const e = this.sim.bulldoze([[b.x, b.z]]); if (e) { this.toast(e); this.sound.cue('error') } else { this.sound.cue('demolish'); this.select(null) } }
+  demolish() { if (this.selId === null) return; const b = this.sim.w.buildings.get(this.selId); if (!b) return; const e = this.sim.act(() => this.sim.bulldoze([[b.x, b.z]])); if (e) { this.toast(e); this.sound.cue('error') } else { this.sound.cue('demolish'); this.select(null) } }
   setQuality(q: Quality) { this.scale = 1; this.applyQuality(q); useUI.getState().set({ quality: q }) }
   private applyQuality(q: Quality) {
     const o = QUALITY[q]; if (q !== this.quality) { this.quality = q; this.post.setQuality(q) }
@@ -108,7 +116,7 @@ export class Engine {
     c.addEventListener('dblclick', (e) => { if (!live() || this.tools.tool.k !== 'select') return; const id = pickBuilding(rig.cam, e.clientX, e.clientY, this.sim); if (id === null) return; const b = this.sim.w.buildings.get(id)!, [x, z] = this.sim.w.centre(b); this.setCam('close'); rig.goto(x, z, Math.max(30, Math.min(140, DEFS[b.def].height * 1.6))) }, o)
     c.addEventListener('wheel', (e) => { e.preventDefault(); if (!live()) return; rig.zoom(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * (e.ctrlKey ? 0.012 : 0.0035)), pickGround(rig.cam, e.clientX, e.clientY, this.sim)) }, { ...o, passive: false })
     addEventListener('keydown', (e) => {
-      if (!live() || (e.target as HTMLElement).matches?.('input,textarea,select') || e.metaKey || e.ctrlKey) return; rig.keys.add(e.code); if (e.repeat) return; const s = this.sim
+      if (!live() || (e.target as HTMLElement).matches?.('input,textarea,select') || e.altKey) return; if (e.code === 'KeyZ') { e.preventDefault(); if (!e.repeat) this.undo(); return } if (e.metaKey || e.ctrlKey) return; rig.keys.add(e.code); if (e.repeat) return; const s = this.sim
       switch (e.code) {
         case 'Space': e.preventDefault(); this.setSpeed(s.speed ? 0 : 1); break
         case 'Digit1': this.setSpeed(1); break; case 'Digit2': this.setSpeed(2); break; case 'Digit3': this.setSpeed(4); break
@@ -153,7 +161,7 @@ export class Engine {
     this.r.info.reset(); this.post.composer.render(dt); this.frames++; this.post.bloom.luminanceMaterial.threshold = 2.1 - this.sky.night * 1.2
     if (live && sim.event && sim.event !== this.lastEvent) this.sound.cue('event'); this.lastEvent = sim.event
     this.sound.update(sim, cam, this.rig.focus, this.rig.span, { live, paused: st.paused, night: this.sky.night })
-    if (now > this.uiAt) { this.uiAt = now + 0.25; this.push() }
+    if (now > this.uiAt) { this.uiAt = now + 0.25; this.push(); if (live) this.lessons() }
     if (live && now > this.saveAt) { this.saveAt = now + 90; void this.saveGame(this.auto) }
     this.adapt(raw)
   }
@@ -171,7 +179,7 @@ export class Engine {
     if (!this.started && !this.view) return; const s = this.sim, w = s.w, m = s.missions[s.mission]; let sel: Snapshot['sel'] = null
     if (this.selId !== null) { const b = w.buildings.get(this.selId); if (!b) { this.selId = null; this.tools.select(s, null) } else { const i = b.z * 128 + b.x; sel = { ...b, title: (b.src && w.real?.titles.get(b.src)) || '', land: s.land[i], pollution: s.poll[i], depth: s.flood.d[i], place: w.placeName(idx(b.x, b.z)), supply: Math.min(1, s.stats.power[0] / Math.max(1, s.stats.power[1])) } } }
     const goals = s.mode === 'campaign' && m ? m.goals.map((g) => { const n = g.now(s); return { text: g.text, now: n, target: g.target, pct: g.fmt === 'pct', below: !!g.below, done: g.below ? n <= g.target : n >= g.target } }) : []
-    useUI.getState().set({ snap: { mode: s.mode, area: w.area, day: s.day, hour: s.hour, speed: s.speed, money: s.money, stats: { ...s.stats, demand: { ...s.stats.demand } }, tax: [...s.tax], sky: s.weather.kind, flow: s.traffic.flow, cars: s.traffic.n, buses: s.traffic.brtBuses, riders: s.transit.riders, brtRiders: s.transit.brtRiders, lines: s.transit.lines.length + s.traffic.brtLines.length, flooded: s.flood.flooded, stage: s.flood.stage, maxDepth: s.flood.maxDepth, mission: s.mission, missionTitle: m?.title ?? '', brief: m?.brief ?? '', hint: m?.hint ?? '', reward: m?.reward ?? 0, goals, focus: m?.focus, missions: s.missions.length, notes: s.notes.slice(0, 12), event: s.event, sel, history: s.history.slice(), ended: s.ended, lockHour: s.lockHour, lockWeather: s.weather.locked } })
+    useUI.getState().set({ snap: { mode: s.mode, area: w.area, day: s.day, hour: s.hour, speed: s.speed, money: s.money, stats: { ...s.stats, demand: { ...s.stats.demand } }, tax: [...s.tax], sky: s.weather.kind, flow: s.traffic.flow, cars: s.traffic.n, buses: s.traffic.brtBuses, riders: s.transit.riders, brtRiders: s.transit.brtRiders, lines: s.transit.lines.length + s.traffic.brtLines.length, flooded: s.flood.flooded, stage: s.flood.stage, maxDepth: s.flood.maxDepth, mission: s.mission, missionTitle: m?.title ?? '', brief: m?.brief ?? '', hint: m?.hint ?? '', reward: m?.reward ?? 0, goals, focus: m?.focus, missions: s.mode === 'campaign' && !s.base ? s.missions.length + 5 : s.missions.length, notes: s.notes.slice(0, 12), event: s.event, sel, history: s.history.slice(), ended: s.ended, lockHour: s.lockHour, lockWeather: s.weather.locked, policies: s.policies, spells: s.spells, undo: s.canUndo } })
   }
   dispose() { this.offSound(); this.sound.dispose(); this.abort.abort(); this.r.setAnimationLoop(null); this.view?.dispose(); this.post?.composer.dispose(); this.r.dispose() }
 }

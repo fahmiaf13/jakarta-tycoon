@@ -32,8 +32,8 @@ export class Transit {
     const q = dir ? side(l, s, dir, S) * GAUGE * S : 0; o.x = p[a] + (p[a + 3] - p[a]) * t + dz * q; o.y = p[a + 1] + (p[a + 4] - p[a + 1]) * f + 0.28 * S; o.z = p[a + 2] + (p[a + 5] - p[a + 2]) * t - dx * q; o.h = Math.atan2(dx, dz) + (dir ? (side(l, s + 2, dir, S) - side(l, s - 2, dir, S)) * GAUGE * S * 0.25 : 0)
   }
   /** Gravity-style ridership from residents and jobs around the stops, counted there and back. */
-  estimate(tr: Traffic, jobsTotal: number) {
+  estimate(tr: Traffic, jobsTotal: number, fx = { riders: 1, bus: 1 }) {
     const w = this.w; this.coverage.fill(0); this.riders = 0; this.brtRiders = 0; const calc = (stops: number[], share: number, cap: number, R: number) => { let P = 0, J = 0; const seen = new Set<number>(); for (const c of stops) { const x = c % N, z = (c / N) | 0; for (let a = -R; a <= R; a++) for (let b = -R; b <= R; b++) { if (!inside(x + b, z + a) || a * a + b * b > R * R) continue; const i = idx(x + b, z + a); this.coverage[i] = Math.max(this.coverage[i], share * (1.15 - Math.hypot(a, b) / R)); const id = w.bld[i]; if (id && !seen.has(id)) { seen.add(id); const u = w.buildings.get(id)!; P += u.pop; J += u.jobs } } } const acc = Math.min(1, (J / Math.max(1, jobsTotal)) * 2.4); return Math.min(cap, 2 * (P * share * (0.25 + 0.75 * acc) + J * share * 0.35)) }
-    for (const l of tr.brtLines) { const r = calc([...l.stops], 0.34, l.stops.size * 2600, 5); this.brtRiders += r } for (const l of this.lines) { l.riders = calc(l.stopCells, [0, 0.5, 0.42, 0.45][l.kind], [0, 9000, 6000, 11000][l.kind] * l.trains, 7); this.riders += l.riders } this.riders += this.brtRiders
+    for (const l of tr.brtLines) { const r = calc([...l.stops], 0.34, l.stops.size * 2600, 5); this.brtRiders += r * fx.bus * fx.riders } for (const l of this.lines) { l.riders = calc(l.stopCells, [0, 0.5, 0.42, 0.45][l.kind], [0, 9000, 6000, 11000][l.kind] * l.trains, 7) * fx.riders; this.riders += l.riders } this.riders += this.brtRiders
   }
 }

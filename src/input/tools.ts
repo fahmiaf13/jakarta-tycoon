@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { CELL, N, Rail, Road, ROADS, Terrain, Zone, cellOf, idx, inside, wx } from '../core/constants'
+import { msg } from '../core/lang'
 import { DEFS } from '../world/catalog'
 import type { Simulation } from '../sim/simulation'
 import { PRICES } from '../sim/simulation'
@@ -40,7 +41,8 @@ export class Tools {
   down() { if (this.tool.k !== 'select' && this.at) this.start = this.at }
   move(c: Cell | null) { this.at = c }
   /** Commit the current gesture. Returns an error message, '' on success, or null when nothing was attempted. */
-  up(sim: Simulation): string | null {
+  up(sim: Simulation): string | null { return sim.act(() => this.commit(sim)) }
+  private commit(sim: Simulation): string | null {
     const s = this.start; this.start = null; if (!s || !this.at) return null; const c = this.cells(s, this.at, sim), t = this.tool, [x, z] = this.at
     switch (t.k) {
       case 'road': return sim.layRoad(c, t.t)
@@ -84,7 +86,7 @@ export class Tools {
       if (this.ghostKey !== d.model) { if (this.ghost) this.group.remove(this.ghost); const L = this.store.get(`${d.model}:0`), g = new THREE.BufferGeometry(); g.index = L.geos[2]!.index; g.setAttribute('position', L.geos[2]!.attributes.position); g.setAttribute('normal', L.geos[2]!.attributes.normal); this.ghost = new THREE.Mesh(g, this.gmat); this.ghost.renderOrder = 5; this.ghost.castShadow = false; this.group.add(this.ghost); this.ghostKey = d.model }
       this.ghost!.visible = true; this.ghost!.position.set(cx, y, cz); this.ghost!.rotation.y = w.yaw({ x: ox, z: oz, rot: this.rot, def: t.def }); this.ghost!.scale.setScalar(w.scale); this.gmat.color.set(ok ? 0xbfe6ff : 0xff8a78); this.gmat.emissive.set(ok ? 0x123a52 : 0x5a140c)
       const r = d.cover?.[0]?.r ?? (t.def === 'pump' ? 7 : t.def === 'pond' ? 6 : 0); if (r) { this.ring.visible = true; this.ring.position.set(cx, y + 1, cz); this.ring.scale.setScalar(r * CELL) }
-      this.hint = { text: !clear ? 'Needs clear, dry land' : !access ? 'Needs road access' : sim.locked(d) ? `Unlocks at ${d.unlock!.toLocaleString('en')} residents` : ok ? d.name : 'Not enough money', cost: d.cost, ok }
+      this.hint = { text: !clear ? 'Needs clear, dry land' : !access ? 'Needs road access' : sim.locked(d) ? msg('Unlocks at {0} residents', '#' + d.unlock) : ok ? d.name : 'Not enough money', cost: d.cost, ok }
     } else {
       const c = this.cells(this.start ?? at, at, sim); let cost = 0, ok = true, why = ''; const i0 = idx(at[0], at[1])
       const fail = (s: string) => { ok = false; why ||= s }
@@ -104,7 +106,7 @@ export class Tools {
       }
       if (t.k === 'busway' && c.some(([x, z]) => w.road[idx(x, z)] === Road.Arterial)) { ok = true; why = '' }
       if (ok && sim.mode !== 'sandbox' && cost > sim.money) fail('Not enough money')
-      const label = t.k === 'road' ? `${ROADS[t.t].name}, ${c.length * CELL} m` : t.k === 'zone' ? `${c.length} plots` : t.k === 'rail' ? `Elevated track, ${c.length * CELL} m` : t.k === 'bulldoze' ? 'Clear' : t.k === 'halte' ? 'Busway shelter' : t.k === 'station' ? 'Elevated station' : `${c.length * CELL} m`
+      const label = t.k === 'road' ? msg('{0}, {1} m', ROADS[t.t].name, '#' + c.length * CELL) : t.k === 'zone' ? msg('{0} plots', '#' + c.length) : t.k === 'rail' ? msg('{0}, {1} m', 'Elevated track', '#' + c.length * CELL) : t.k === 'bulldoze' ? 'Clear' : t.k === 'halte' ? 'Busway shelter' : t.k === 'station' ? 'Elevated station' : msg('{0} m', '#' + c.length * CELL)
       this.hint = { text: ok ? label : why, cost, ok }; void i0
     }
     this.tiles.count = n; if (n) { this.tiles.instanceMatrix.needsUpdate = true; this.tiles.instanceColor!.needsUpdate = true }
