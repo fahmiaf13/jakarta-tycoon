@@ -12,6 +12,9 @@ import { AREAS } from '../world/areas'
 import { msg } from '../core/lang'
 import { MAX_POLICIES, POLICY_FEE, combined, type Spell } from './policy'
 import { draw } from './events'
+import { Works, type WorksSave } from './projects'
+import { Desk, type DeskSave } from './desk'
+import { DEPTS, DRIFT, FOCUS_TOLL, FUND_MAX, FUND_MIN, MAX_FOCUS, MOBILE, STAFF, bits, deptOf, full, withIssues, worth, type Dept, type Ward } from './govern'
 
 export type Mode = 'campaign' | 'sandbox'
 export interface Note { id: number; kind: 'info' | 'good' | 'warn' | 'bad'; text: string; at?: [number, number]; day: number }
@@ -28,8 +31,13 @@ interface Undo { cells: [number, number, number][]; added: number[]; removed: Bu
 const TRACK_COST = [0, 20, 13, 11]
 export const PRICES = { drain: 1.6, seawall: 9, riverwall: 7, busway: 3, halte: 9, station: [0, 34, 24, 24], track: TRACK_COST, zone: 0.12, bulldoze: 0.4 }
 
+/** A plot left empty by a fire, with what stood there. */
+export interface Ruin { id: number; def: string; x: number; z: number; rot: number; v: number; seed: number; tint: number; src?: number; legacy?: boolean }
+/** What the city pays to put a burnt building back. */
+export const rebuildCost = (def: string) => { const d = DEFS[def]; return Math.round(4 + d.height * d.w * d.h * 0.1) }
+
 /** Later additions to a save; older saves do not have them. */
-export interface Extra { policies?: string[]; spells?: Spell[]; seen?: string[]; dryDays?: number; base?: Base | null }
+export interface Extra { policies?: string[]; spells?: Spell[]; seen?: string[]; dryDays?: number; base?: Base | null; ruins?: Ruin[]; funds?: Record<Dept, number>; grade?: Record<Dept, number>; focus?: string[]; floodLog?: [string, number][]; desk?: DeskSave; works?: WorksSave }
 /** The whole city model. Runs on fixed steps and knows nothing about React or Three.js. */
 export class Simulation {
   w: World; flood: Flood; weather = new Weather(); traffic: Traffic; transit: Transit
@@ -43,8 +51,17 @@ export class Simulation {
   /** The city when the second term began, and days in a row without serious flooding. */
   base: Base | null = null; dryDays = 0
   missions: Mission[]
+  /** Zoned land builds itself up only in the sandbox. In the campaign the city stays as it is until the governor acts. */
+  readonly grows: boolean
+  private burnt: Ruin[] = []
+  /** Budget of each department (1 = 100%), how well it works now, and what its buildings cost a day. */
+  funds = full(1); grade = full(1); private upkeep = full(0)
+  /** Kelurahan with extra crews, the state of every kelurahan, and its last 30 days of flooding as bits. */
+  focus: string[] = []; wards: Ward[] = []; private wet = new Map<string, number>()
+  desk: Desk; works = new Works(this); private places: string[] = []; private placeOf = new Uint8Array(NN); private raw: Record<Cover, Float32Array>
   constructor(mode: Mode, world?: World) {
-    this.mode = mode; this.w = world ?? generate(); this.missions = missionsFor(this.w.area, !!this.w.real); this.cover = Object.fromEntries(COVERS.map((c) => [c, new Float32Array(NN)])) as Record<Cover, Float32Array>
+    this.mode = mode; this.grows = mode === 'sandbox'; this.w = world ?? generate(); this.missions = missionsFor(this.w.area, !!this.w.real); this.cover = Object.fromEntries(COVERS.map((c) => [c, new Float32Array(NN)])) as Record<Cover, Float32Array>
+    this.raw = Object.fromEntries(COVERS.map((c) => [c, new Float32Array(NN)])) as Record<Cover, Float32Array>; { const at = new Map<string, number>(); for (let i = 0; i < NN; i++) { const n = this.w.placeName(i); let k = at.get(n); if (k === undefined) { k = this.places.length; at.set(n, k); this.places.push(n) } this.placeOf[i] = k } } this.desk = new Desk(this, this.places, !this.grows)
     this.flood = new Flood(this.w); this.traffic = new Traffic(this.w, this.flood.d); this.transit = new Transit(this.w); this.traffic.onLost = (j) => this.emergencies.delete(j); this.traffic.onArrive = (j) => this.arrived(j)
     this.stats = { pop: 0, jobs: 0, jobsC: 0, jobsI: 0, jobsO: 0, workers: 0, unemployment: 0, happy: 0.5, education: 0, health: 0, crime: 0, pollution: 0, land: 0.4, demand: { R: 0.5, C: 0.4, I: 0.4, O: 0.3 }, income: 0, expense: 0, tax: this.tax, books: [], power: [0, 0], water: [0, 0], cov: Object.fromEntries(COVERS.map((c) => [c, 0])) as Record<Cover, number>, housing: 0, abandoned: 0 }
     for (const b of this.w.buildings.values()) this.track(b); this.w.onAdd.push((b) => this.track(b)); this.w.onRemove.push((b) => this.pending.delete(b.id))
@@ -57,22 +74,23 @@ export class Simulation {
     this.services(); this.environment(); this.environment(); this.economy(false)
     const p = this.stats.power[1] - this.stats.power[0], q = this.stats.water[1] - this.stats.water[0]
     this.powerImport = Math.max(0, p) + this.stats.power[1] * 0.1; this.waterImport = Math.max(0, q) + this.stats.water[1] * 0.08
-    for (let i = 0; i < 6; i++) this.economy(false)
+    for (let i = 0; i < 6; i++) this.economy(false); this.survey(false)
     this.warm()
   }
   /** Restore scalar state from a save, then rebuild everything derived. */
   bootstrapFrom(d: { day: number; money: number; hour: number; tax: [number, number, number]; mission: number; done: string[]; imports: [number, number]; flood: { d: ArrayBuffer; risk: ArrayBuffer; stage: number; upstream: number }; weather: string; wet: number; history: Simulation['history'] } & Extra) {
     this.day = d.day; this.money = d.money; this.hour = d.hour; this.tax = this.stats.tax = d.tax; this.mission = d.mission; this.missionDone = d.done; [this.powerImport, this.waterImport] = d.imports
     this.flood.d.set(new Float32Array(d.flood.d)); this.flood.risk.set(new Float32Array(d.flood.risk)); this.flood.stage = d.flood.stage; this.flood.upstream = d.flood.upstream; this.weather.kind = d.weather as Weather['kind']; this.weather.wet = d.wet; this.history = d.history; this.nextEvent = this.day + 20
-    this.policies = d.policies ?? []; this.spells = d.spells ?? []; this.seen = d.seen ?? []; this.dryDays = d.dryDays ?? 0; this.base = d.base ?? null
+    this.policies = d.policies ?? []; this.spells = d.spells ?? []; this.seen = d.seen ?? []; this.dryDays = d.dryDays ?? 0; this.base = d.base ?? null; this.burnt = d.ruins ?? []; this.funds = { ...full(1), ...d.funds }; this.grade = { ...full(1), ...d.grade }; this.focus = d.focus ?? []; this.wet = new Map(d.floodLog ?? []); if (d.desk) this.desk.load(d.desk); if (d.works) this.works.load(d.works)
     for (const b of this.w.buildings.values()) if (b.fire > 0) this.burning.add(b.id)
-    this.services(); this.environment(); this.economy(false); this.economy(false); this.refresh(); this.economy(false); this.warm()
+    this.services(); this.environment(); this.economy(false); this.economy(false); this.refresh(); this.economy(false); this.survey(false); this.warm()
     if (this.mode === 'campaign' && (this.base || this.mission >= this.missions.length)) this.extend()
   }
   /** Pre-roll traffic so the city is already moving on the first frame. */
   private warm() {
     this.transit.sync(); this.traffic.rebuild(); this.transit.estimate(this.traffic, this.stats.jobs, this.fx); this.trafficTarget()
     for (let k = 0; k < 600; k++) { if (k % 2 === 0) this.traffic.populate(0.4); this.traffic.step(1 / 15); if (k % 12 === 0) this.traffic.measure(); if (k % 15 === 0) this.traffic.refreshField() }
+    if (!this.grows && !this.works.open.length && !this.works.active.length) this.works.begin()
   }
   note(kind: Note['kind'], text: string, at?: [number, number]) { const n = { id: this.noteId++, kind, text, at, day: this.day }; if (this.notes.some((m) => m.text === text && this.day - m.day < 4)) return; this.notes.unshift(n); this.notes.length = Math.min(this.notes.length, 30); this.onNote(n) }
   get month() { return Math.floor((this.day % 360) / 30) }
@@ -94,7 +112,7 @@ export class Simulation {
   get building() { return this.pending }
 
   private daily() {
-    this.day++; this.spells = this.spells.filter((p) => { if (p.until > this.day) return true; this.note('info', msg('{0}: over.', p.name)); return false }); this.refresh(); this.dryDays = this.flood.flooded > 60 ? 0 : this.dryDays + 1; this.w.floodV += this.day % 5 === 0 ? 1 : 0; this.transit.sync(); this.services(); if (this.day % 3 === 0) this.environment(); this.economy(true); this.grow(); this.trafficTarget(); if (this.day % 3 === 1) this.transit.estimate(this.traffic, this.stats.jobs, this.fx)
+    this.day++; this.spells = this.spells.filter((p) => { if (p.until > this.day) return true; this.note('info', msg('{0}: over.', p.name)); return false }); this.drift(); this.refresh(); this.dryDays = this.flood.flooded > 60 ? 0 : this.dryDays + 1; this.w.floodV += this.day % 5 === 0 ? 1 : 0; this.transit.sync(); this.services(); if (this.day % 3 === 0) this.environment(); this.economy(true); this.survey(true); if (this.grows) this.grow(); else { this.works.daily(); this.desk.daily(this.placeOf, (n) => ((this.wet.get(n) ?? 0) & 1) === 1); this.deploy() } this.trafficTarget(); if (this.day % 3 === 1) this.transit.estimate(this.traffic, this.stats.jobs, this.fx)
     if (this.day % 2 === 0) { this.history.push({ pop: this.stats.pop, money: this.money, happy: this.stats.happy, flow: this.traffic.flow }); if (this.history.length > 120) this.history.shift() }
     this.advise(); if (this.mode === 'campaign') { this.checkMission(); if (this.day >= this.nextEvent) { this.nextEvent = this.day + 22 + Math.random() * 18; this.event = draw(this) } }
     if (this.mode === 'campaign' && this.money < 0 && this.day % 6 === 0) this.note('bad', 'The treasury is overdrawn. Raise taxes or cut services.')
@@ -103,12 +121,39 @@ export class Simulation {
 
   /** Service coverage fields: strongest nearby provider wins, with soft edges. */
   private services() {
-    if (this.cv === this.w.bldV) return; this.cv = this.w.bldV; for (const c of COVERS) this.cover[c].fill(0)
+    if (this.cv === this.w.bldV) return; this.cv = this.w.bldV; for (const c of COVERS) this.raw[c].fill(0)
     for (const b of this.w.buildings.values()) { const d = DEFS[b.def]; if (!d.cover || b.prog < 1 || b.abandon) continue; const [w, h] = this.w.size(d, b.rot), cx = b.x + w / 2 - 0.5, cz = b.z + h / 2 - 0.5
-      for (const c of d.cover) { const F = this.cover[c.kind], R = c.r; for (let z = Math.max(0, Math.floor(cz - R)); z <= Math.min(N - 1, cz + R); z++) for (let x = Math.max(0, Math.floor(cx - R)); x <= Math.min(N - 1, cx + R); x++) { const q = Math.hypot(x - cx, z - cz) / R; if (q >= 1) continue; const v = c.s * Math.min(1, (1 - q) * 2.2), i = idx(x, z); F[i] = 1 - (1 - F[i]) * (1 - v) } } }
+      for (const c of d.cover) { const F = this.raw[c.kind], R = c.r; for (let z = Math.max(0, Math.floor(cz - R)); z <= Math.min(N - 1, cz + R); z++) for (let x = Math.max(0, Math.floor(cx - R)); x <= Math.min(N - 1, cx + R); x++) { const q = Math.hypot(x - cx, z - cz) / R; if (q >= 1) continue; const v = c.s * Math.min(1, (1 - q) * 2.2), i = idx(x, z); F[i] = 1 - (1 - F[i]) * (1 - v) } } }
     // parks that already exist on the map serve their neighbours until they are built over
-    const g = this.w.real?.green; if (g) { const F = this.cover.park, R = 6; for (let i = 0; i < NN; i++) if (g[i] && !this.w.mod[i]) for (let b = -R; b <= R; b++) for (let a = -R; a <= R; a++) { const x = (i % N) + a, z = ((i / N) | 0) + b, q = Math.hypot(a, b) / R; if (q < 1 && inside(x, z)) F[idx(x, z)] = 1 - (1 - F[idx(x, z)]) * (1 - 0.2 * Math.min(1, (1 - q) * 2.2)) } }
+    const g = this.w.real?.green; if (g) { const F = this.raw.park, R = 6; for (let i = 0; i < NN; i++) if (g[i] && !this.w.mod[i]) for (let b = -R; b <= R; b++) for (let a = -R; a <= R; a++) { const x = (i % N) + a, z = ((i / N) | 0) + b, q = Math.hypot(a, b) / R; if (q < 1 && inside(x, z)) F[idx(x, z)] = 1 - (1 - F[idx(x, z)]) * (1 - 0.2 * Math.min(1, (1 - q) * 2.2)) } }
+    this.deploy()
   }
+  /** Reach of the services as staffed today: buildings, times how well each department works, plus the crews sent to a kelurahan. */
+  private deploy() {
+    const on = this.places.map((n) => this.focus.includes(n)), rest = 1 - FOCUS_TOLL * this.focus.length
+    for (const c of COVERS) { const F = this.cover[c], A = this.raw[c], q = c in this.grade ? this.grade[c as Dept] : 1, m = MOBILE.has(c), aid = this.places.map((n) => this.desk.boosted(n, c)); for (let i = 0; i < NN; i++) { const v = A[i] * q; const p = this.placeOf[i]; F[i] = Math.min(1, !m ? v : (on[p] ? v * 1.15 + 0.15 : v * rest) + (aid[p] ? 0.2 : 0)) } }
+    const q = 0.5 + 0.5 * this.grade.flood, dry = this.places.map((_, k) => this.desk.drainage(k)), rough = this.places.map((_, k) => this.desk.roughness(k)); for (let i = 0; i < NN; i++) { const p = this.placeOf[i]; this.flood.care[i] = q * (on[p] ? 1.25 : rest) * dry[p]; this.traffic.rough[i] = rough[p] } for (const i of this.works.sites()) this.traffic.rough[i] *= 0.6
+  }
+  /** Departments grow into their budget, or wither, over a couple of weeks. */
+  private drift() { let moved = false; for (const { id } of DEPTS) { const to = worth(this.funds[id]), g = this.grade[id]; if (g === to) continue; this.grade[id] = Math.abs(to - g) < 0.004 ? to : lerp(g, to, DRIFT); moved = true } if (moved) this.deploy() }
+  fund(id: Dept, v: number) { if (!this.grows) this.funds[id] = clamp(v, FUND_MIN, FUND_MAX) }
+  /** What a department costs a day at its present budget. */
+  deptCost(id: Dept) { return (this.upkeep[id] + this.stats.pop * STAFF) * this.funds[id] }
+  /** Send extra crews to a kelurahan or call them back. Returns an error string or ''. */
+  prioritise(name: string): string {
+    if (this.focus.includes(name)) this.focus = this.focus.filter((n) => n !== name); else { if (this.focus.length >= MAX_FOCUS) return msg('Only {0} kelurahan can have priority at once', MAX_FOCUS); this.focus = [...this.focus, name] }
+    this.deploy(); this.survey(false); return ''
+  }
+  /** Takes stock of every kelurahan; once a day it also notes where buildings stood in water. */
+  private survey(day: boolean) {
+    const P = this.places.map(() => ({ n: 0, x: 0, z: 0, pop: 0, happy: 0, health: 0, education: 0, police: 0, fire: 0, waste: 0, pollution: 0, under: 0 })), c = this.cover
+    for (const b of this.w.buildings.values()) { const i = idx(b.x, b.z), p = P[this.placeOf[i]], v = b.pop; p.n++; p.x += b.x; p.z += b.z; if (this.flood.d[i] > 0.12) p.under++; p.pop += v; p.happy += b.happy * v; p.pollution += this.poll[i] * v; for (const k of ['health', 'education', 'police', 'fire'] as const) p[k] += Math.min(1, c[k][i] * 1.25) * v; p.waste += Math.min(1, c.waste[i] * 1.25 * this.fx.waste) * v }
+    this.wards = withIssues(P.flatMap((p, k) => {
+      const name = this.places[k]; if (day) this.wet.set(name, (((this.wet.get(name) ?? 0) << 1) | (p.under >= Math.max(3, p.n * 0.05) ? 1 : 0)) & 0x3fffffff); if (p.pop < 200) return []; const q = 1 / p.pop
+      return [{ name, x: Math.round(p.x / p.n), z: Math.round(p.z / p.n), pop: Math.round(p.pop), happy: p.happy * q, health: p.health * q, education: p.education * q, police: p.police * q, fire: p.fire * q, waste: p.waste * q, pollution: p.pollution * q, road: this.desk.road[k], drain: this.desk.drain[k], wet: bits(this.wet.get(name) ?? 0) }]
+    }))
+  }
+  get wetDays() { return [...this.wet] }
   private blur(a: Float32Array, n: number, keep: number) { const t = new Float32Array(NN); for (let k = 0; k < n; k++) { for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) { const i = idx(x, z); t[i] = (a[i] * 2 + a[x ? i - 1 : i] + a[x < N - 1 ? i + 1 : i] + a[z ? i - N : i] + a[z < N - 1 ? i + N : i]) / 6 } for (let i = 0; i < NN; i++) a[i] = t[i] * keep } }
   /** Pollution diffusion and land value. */
   private environment() {
@@ -118,23 +163,25 @@ export class Simulation {
     for (let i = 0; i < NN; i++) { this.poll[i] = clamp(lerp(this.poll[i], P[i] * this.fx.air, 0.5), 0, 1); let v = 0.2 + Math.min(0.34, C[i] * 0.42) + this.cover.park[i] * 0.13 + this.cover.education[i] * 0.07 + this.cover.health[i] * 0.06 + this.cover.police[i] * 0.05 + this.cover.faith[i] * 0.05 + this.transit.coverage[i] * 0.34 - this.poll[i] * 0.3 - this.flood.risk[i] * 0.3 - clamp(this.flood.d[i], 0, 0.6) * 0.3; if (w.district[i] === D.Menteng || w.district[i] === D.CBD) v += 0.08; this.land[i] = clamp(lerp(this.land[i] || v, v, 0.4), 0.02, 1) }
   }
   private economy(charge: boolean) {
-    const w = this.w, st = this.stats; let pop = 0, jobs = 0, jC = 0, jI = 0, jO = 0, H = 0, hw = 0, pd = 0, ps = this.powerImport, wd = 0, ws = this.waterImport, up = 0, housing = 0, ab = 0, pol = 0, lv = 0, ln = 0; const cs = Object.fromEntries(COVERS.map((c) => [c, 0])) as Record<Cover, number>
+    const w = this.w, st = this.stats; let pop = 0, jobs = 0, jC = 0, jI = 0, jO = 0, H = 0, hw = 0, pd = 0, ps = this.powerImport, wd = 0, ws = this.waterImport, up = 0, housing = 0, ab = 0, own = 0, pol = 0, lv = 0, ln = 0; this.upkeep = full(0); const cs = Object.fromEntries(COVERS.map((c) => [c, 0])) as Record<Cover, number>
     const pw = clamp(st.power[0] / Math.max(1, st.power[1]), 0, 1), wa = clamp(st.water[0] / Math.max(1, st.water[1]), 0, 1), dem = st.demand
+    const gloom = this.places.map((_, k) => this.desk.gloom(k))
     for (const b of w.buildings.values()) {
-      const d = DEFS[b.def]; b.age++; if (b.prog < 1) continue; const i = idx(b.x, b.z); if (d.power) { if (d.power < 0) ps -= d.power; else pd += d.power * (b.abandon ? 0 : 1) } if (d.water) { if (d.water < 0) ws -= d.water; else wd += d.water * (b.abandon ? 0 : 1) } if (d.cat !== 'grown') up += b.legacy ? d.upkeep * 0.7 : d.upkeep
+      const d = DEFS[b.def]; b.age++; if (b.prog < 1) continue; const i = idx(b.x, b.z); if (d.power) { if (d.power < 0) ps -= d.power; else pd += d.power * (b.abandon ? 0 : 1) } if (d.water) { if (d.water < 0) ws -= d.water; else wd += d.water * (b.abandon ? 0 : 1) } if (d.cat !== 'grown') { const u = b.legacy ? d.upkeep * 0.7 : d.upkeep, k = this.grows ? undefined : deptOf(b.def); if (k) this.upkeep[k] += u; else up += u }
       b.flood = this.flood.d[i]; const c = this.cover
       if (b.abandon) { ab++; b.abandon += 1; b.pop = 0; b.jobs = 0; if (b.abandon > 45 && this.land[i] > 0.2 && Math.random() < 0.1 && dem.R > 0.2) b.abandon = 0; continue }
-      let h = 0.45 + c.health[i] * 0.09 + c.education[i] * 0.09 + c.police[i] * 0.07 + c.fire[i] * 0.03 + c.park[i] * 0.1 + Math.min(1, c.waste[i] * this.fx.waste) * 0.04 + c.faith[i] * 0.05 + this.transit.coverage[i] * 0.2 + (this.traffic.flow - 0.55) * 0.22 - this.poll[i] * 0.26 - Math.min(0.36, b.flood) - this.flood.risk[i] * 0.1 - (1 - pw) * 0.4 - (1 - wa) * 0.4 - st.unemployment * 0.35 - st.crime * 0.06 - b.fire * 0.4 + this.fx.happy
+      let h = 0.45 + c.health[i] * 0.09 + c.education[i] * 0.09 + c.police[i] * 0.07 + c.fire[i] * 0.03 + c.park[i] * 0.1 + Math.min(1, c.waste[i] * this.fx.waste) * 0.04 + c.faith[i] * 0.05 + this.transit.coverage[i] * 0.2 + (this.traffic.flow - 0.55) * 0.22 - this.poll[i] * 0.26 - Math.min(0.36, b.flood) - this.flood.risk[i] * 0.1 - (1 - pw) * 0.4 - (1 - wa) * 0.4 - st.unemployment * 0.35 - st.crime * 0.06 - b.fire * 0.4 + this.fx.happy - gloom[this.placeOf[i]]
       if (d.cat === 'grown') h -= (this.tax[(d.pop ?? 0) > (d.jobs ?? 0) ? 0 : b.def === 'factory' || b.def === 'warehouse' || b.def === 'workshop' || b.def === 'containers' ? 2 : 1] - 0.1) * 2.6; h = clamp(h, 0.02, 1); b.happy = lerp(b.happy, h, 0.14)
       if (d.pop) { const cap = d.pop * clamp(0.62 + dem.R * 0.34 + (b.happy - 0.5) * 0.5, 0.2, 1); b.pop += (cap - b.pop) * 0.06; housing += d.pop; pop += b.pop; H += b.happy * b.pop; hw += b.pop; for (const k of COVERS) cs[k] += Math.min(1, c[k][i] * 1.25 * (k === 'waste' ? this.fx.waste : 1)) * b.pop; pol += this.poll[i] * b.pop }
       if (d.jobs) { const ind = b.def === 'factory' || b.def === 'warehouse' || b.def === 'workshop' || b.def === 'containers', off = b.def === 'office' || b.def === 'officeL' || b.def === 'tower', q = ind ? dem.I : off ? dem.O : dem.C, cap = d.cat !== 'grown' ? d.jobs : d.jobs * clamp(0.45 + q * 0.6, 0.2, 1) * (b.flood > 0.3 ? 0.6 : 1); b.jobs += (cap - b.jobs) * 0.07; jobs += b.jobs; if (ind) jI += b.jobs; else if (off) jO += b.jobs; else if (d.cat === 'grown') jC += b.jobs }
       if (d.cat === 'grown' && b.age > 40) { if (b.happy < 0.16) { if (Math.random() < 0.006) { b.abandon = 1; if (Math.random() < 0.3) this.note('warn', msg('{0} abandoned in {1}.', d.name, this.w.placeName(i)), [b.x, b.z]) } } } lv += this.land[i]; ln++
     }
-    st.pop = Math.round(pop); st.jobs = Math.round(jobs); st.jobsC = Math.round(jC); st.jobsI = Math.round(jI); st.jobsO = Math.round(jO); st.workers = pop * 0.52; st.housing = housing; st.abandoned = ab; st.unemployment = clamp(1 - jobs / Math.max(1, st.workers), 0, 1); st.happy = hw ? H / hw : 0.5; st.land = ln ? lv / ln : 0.3; st.pollution = hw ? pol / hw : 0; for (const k of COVERS) st.cov[k] = hw ? cs[k] / hw : 0; st.education = lerp(st.education || st.cov.education, st.cov.education, 0.03); st.health = lerp(st.health || st.cov.health, clamp(st.cov.health * 0.8 + 0.2 - st.pollution * 0.3, 0, 1), 0.05); st.crime = clamp(0.55 - st.cov.police * 0.45 + st.unemployment * 0.5, 0, 1); st.power = [ps * this.fx.power, pd]; st.water = [ws, wd]; this.flood.pumpPower = pw
+    st.pop = Math.round(pop); st.jobs = Math.round(jobs); st.jobsC = Math.round(jC); st.jobsI = Math.round(jI); st.jobsO = Math.round(jO); st.workers = pop * 0.52; st.housing = housing; st.abandoned = ab; st.unemployment = clamp(1 - jobs / Math.max(1, st.workers), 0, 1); st.happy = hw ? H / hw : 0.5; st.land = ln ? lv / ln : 0.3; st.pollution = hw ? pol / hw : 0; for (const k of COVERS) st.cov[k] = hw ? cs[k] / hw : 0; st.education = lerp(st.education || st.cov.education, st.cov.education, 0.03); st.health = lerp(st.health || st.cov.health, clamp(st.cov.health * 0.8 + 0.2 - st.pollution * 0.3, 0, 1), 0.05); st.crime = clamp(0.55 - st.cov.police * 0.45 + st.unemployment * 0.5, 0, 1); st.power = [ps * this.fx.power, pd]; st.water = [ws, wd]; this.flood.pumpPower = pw * this.grade.flood * this.desk.pumps
     const vac = 1 - pop / Math.max(1, housing); const t = this.tax; dem.R = lerp(dem.R, clamp(0.42 + (jobs / Math.max(1, st.workers) - 0.92) * 1.2 + (st.happy - 0.5) * 1.1 - (t[0] - 0.1) * 4 - (vac - 0.14) * 1.2, 0, 1), 0.2); dem.C = lerp(dem.C, clamp(0.4 + (pop * 0.15 - jC) / Math.max(400, pop * 0.12) * 0.6 - (t[1] - 0.1) * 4 + (st.happy - 0.5) * 0.4, 0, 1), 0.2); dem.I = lerp(dem.I, clamp(0.42 + (pop * 0.07 - jI) / Math.max(400, pop * 0.06) * 0.6 - (t[2] - 0.1) * 4, 0, 1), 0.2); dem.O = lerp(dem.O, clamp(0.22 + st.education * 0.45 + (pop * 0.38 - jO) / Math.max(400, pop * 0.4) * 0.35 - (t[1] - 0.1) * 4, 0, 1), 0.2)
     let rd = 0; for (let i = 0; i < NN; i++) { if (w.road[i]) rd += 0.7 * ROADS[w.road[i]].upkeep * (w.terrain[i] ? 3 : 1); if (w.rail[i]) rd += 0.012; if (w.station[i]) rd += 0.03; if (w.busway[i]) rd += 0.003; if (w.drain[i]) rd += 0.0012; if (w.wallC[i]) rd += 0.002 }
     const land = 0.55 + st.land * 1.1, inR = pop * t[0] * 0.00105 * land, inC = (jC + jO) * t[1] * 0.0046 * land * this.fx.trade, inI = jI * t[2] * 0.0062, fare = (this.transit.riders - (this.policies.includes('freebus') ? this.transit.brtRiders : 0)) * 0.00012, prog = this.fx.cost, tour = this.countDef(['monas', 'gbk', 'jis', 'fatahillah', 'istiqlal', 'bundaran', 'cathedral'], 0, 0, N, N) * 0.25, imp = this.powerImport * 0.006 + this.waterImport * 0.005, share = (inR + inC + inI) * (this.w.area === 'selatan' && !this.w.real ? 0.38 : AREAS[this.w.area].levy)
-    st.books = [{ label: 'Residential tax', v: inR }, { label: 'Commercial & office tax', v: inC }, { label: 'Industrial tax', v: inI }, { label: 'Transit fares', v: fare }, { label: 'Tourism', v: tour }, ...(share ? [{ label: 'Share kept by the province', v: -share }] : []), { label: 'Services', v: -up }, { label: 'Roads, rail & drains', v: -rd }, { label: 'Imported power & water', v: -imp }, ...(prog ? [{ label: 'Policies', v: -prog }] : [])]; st.income = inR + inC + inI + fare + tour; st.expense = up + rd + imp + share + Math.max(0, prog); st.income += Math.max(0, -prog); if (charge && this.mode === 'campaign') this.money += st.income - st.expense
+    const grant = this.grows ? 0 : pop * STAFF * DEPTS.length; if (!this.grows) for (const k of DEPTS) own += this.deptCost(k.id); const crews = this.desk.wages
+    st.books = [{ label: 'Residential tax', v: inR }, { label: 'Commercial & office tax', v: inC }, { label: 'Industrial tax', v: inI }, { label: 'Transit fares', v: fare }, { label: 'Tourism', v: tour }, ...(grant ? [{ label: 'State grant', v: grant }] : []), ...(share ? [{ label: 'Share kept by the province', v: -share }] : []), ...(this.grows ? [{ label: 'Services', v: -up }] : [{ label: 'Departments', v: -own }, ...(crews ? [{ label: 'Extra crews', v: -crews }] : []), { label: 'Parks, utilities & landmarks', v: -up }]), { label: 'Roads, rail & drains', v: -rd }, { label: 'Imported power & water', v: -imp }, ...(prog ? [{ label: 'Policies', v: -prog }] : [])]; st.income = inR + inC + inI + fare + tour + grant; st.expense = up + own + crews + rd + imp + share + Math.max(0, prog); st.income += Math.max(0, -prog); if (charge && this.mode === 'campaign') this.money += st.income - st.expense
   }
 
   /** Zoned land develops where demand, access and value line up; good land densifies. */
@@ -157,9 +204,18 @@ export class Simulation {
   private fires(dt: number) {
     if (Math.random() < dt * 0.09) this.calls()
     const dry = 1 - this.weather.wet * 0.9; if (this.mode === 'campaign' && Math.random() < dt * 0.0055 * dry * (1.4 - this.stats.cov.fire)) { const L = [...this.w.buildings.values()]; const b = L[(Math.random() * L.length) | 0]; if (b && b.prog >= 1 && DEFS[b.def].cat === 'grown') this.ignite(b) }
-    for (const id of [...this.burning]) { const b = this.w.buildings.get(id); if (!b || b.fire <= 0) { this.burning.delete(id); this.emergencies.delete(id); continue } b.fire = Math.min(1, b.fire + dt * (0.011 - this.weather.rain * 0.02)); if (b.fire >= 1) { this.note('bad', msg('{0} burned down in {1}.', DEFS[b.def].name, this.w.placeName(idx(b.x, b.z))), [b.x, b.z]); this.w.remove(id); this.burning.delete(id) } else if (!this.emergencies.has(id)) this.send(b) }
+    for (const id of [...this.burning]) { const b = this.w.buildings.get(id); if (!b || b.fire <= 0) { this.burning.delete(id); this.emergencies.delete(id); continue } b.fire = Math.min(1, b.fire + dt * (0.011 - this.weather.rain * 0.02)); if (b.fire >= 1) { if (!this.grows) { const { def, x, z, rot, v, seed, tint, src, legacy } = b; this.burnt.push({ id, def, x, z, rot, v, seed, tint, src, legacy }) } this.note('bad', msg(this.grows ? '{0} burned down in {1}.' : '{0} burned down in {1}. Fund its rebuilding under City.', DEFS[b.def].name, this.w.placeName(idx(b.x, b.z))), [b.x, b.z]); this.w.remove(id); this.burning.delete(id) } else if (!this.emergencies.has(id)) this.send(b) }
   }
   burning = new Set<number>()
+  /** Burnt plots nothing has been put on since. */
+  get ruins() { return this.burnt.filter((r) => this.vacant(r)) }
+  /** Mapped outlines may share a cell with a neighbour's, so only something else on the plot counts as taken. */
+  private vacant(r: Ruin) { const w = this.w, [a, h] = w.size(DEFS[r.def], r.rot); for (let k = 0; k < h; k++) for (let j = 0; j < a; j++) { const i = idx(r.x + j, r.z + k); const b = w.buildings.get(w.bld[i]); if (this.works.reserved(i) || (b && !(r.src && b.src)) || (w.road[i] && (!w.real || w.mod[i])) || (w.rail[i] && !w.real?.rail[i])) return false } return true }
+  /** Pay for a burnt building to go up again. Returns an error string or ''. */
+  rebuild(id: number): string {
+    const r = this.burnt.find((q) => q.id === id); if (!r || !this.vacant(r)) return 'That plot is no longer free'; if (!this.spend(rebuildCost(r.def))) return 'Not enough money'
+    this.burnt = this.burnt.filter((q) => q !== r); this.w.add(r.def, r.x, r.z, r.rot, { ...r }); return ''
+  }
   ignite(b: Building) { b.fire = 0.08; this.burning.add(b.id); this.note('bad', msg('Fire at {0}, {1}.', DEFS[b.def].name, this.w.placeName(idx(b.x, b.z))), [b.x, b.z]); this.send(b) }
   private roadBy(b: Building): number { const [w, h] = this.w.size(DEFS[b.def], b.rot); for (let k = -1; k <= h; k++) for (let j = -1; j <= w; j++) if ((k < 0 || j < 0 || k === h || j === w) && !((k < 0 || k === h) && (j < 0 || j === w)) && this.w.isRoad(b.x + j, b.z + k)) return idx(b.x + j, b.z + k); return -1 }
   /** An emergency vehicle has reached its call through live traffic. */
@@ -179,7 +235,7 @@ export class Simulation {
   private lastFlood = -99
   private advise() {
     const s = this.stats, f = this.flood; if (f.flooded > 120 && this.day - this.lastFlood > 10) { this.lastFlood = this.day; let bi = 0, bv = 0; for (let i = 0; i < NN; i++) if (f.d[i] > bv && this.w.bld[i]) { bv = f.d[i]; bi = i } this.note('bad', msg('Flooding in {0}: {1} m in the worst streets.', this.w.placeName(bi), bv.toFixed(1)), [bi % N, (bi / N) | 0]) }
-    if (this.day % 9 !== 0) return; if (s.power[0] < s.power[1]) this.note('warn', 'Power demand exceeds supply. Rolling blackouts slow growth.'); else if (s.water[0] < s.water[1]) this.note('warn', 'Clean water is running short. Build a water works.'); else if (this.traffic.flow < 0.42) this.note('warn', 'Macet: traffic is close to gridlock on the main corridors.'); else if (s.unemployment > 0.16) this.note('warn', 'Unemployment is climbing. Zone more offices, shops or industry.'); else if (s.demand.R > 0.72) this.note('info', 'Families are looking for homes. Zone more residential land.')
+    if (this.day % 9 !== 0) return; if (s.power[0] < s.power[1]) this.note('warn', this.grows ? 'Power demand exceeds supply. Rolling blackouts slow growth.' : 'Power demand exceeds supply. Homes and shops are going dark.'); else if (s.water[0] < s.water[1]) this.note('warn', 'Clean water is running short. Build a water works.'); else if (this.traffic.flow < 0.42) this.note('warn', 'Macet: traffic is close to gridlock on the main corridors.'); else if (s.unemployment > 0.16) this.note('warn', this.grows ? 'Unemployment is climbing. Zone more offices, shops or industry.' : 'Unemployment is climbing. Lower business taxes so shops and offices hire.'); else if (this.grows && s.demand.R > 0.72) this.note('info', 'Families are looking for homes. Zone more residential land.')
   }
   private checkMission() { const m = this.missions[this.mission]; if (!m) return; if (m.goals.every((g) => (g.below ? g.now(this) <= g.target : g.now(this) >= g.target))) { this.missionDone.push(m.id); this.money += m.reward; this.note('good', msg('Mission complete: {0}. Rp {1} M released.', m.title, m.reward)); this.mission++; this.undos = []; this.dryDays = 0; if (this.mission === this.missions.length && !this.base) this.extend(); this.onMission(this.mission); if (this.mission >= this.missions.length) { this.ended = true } } }
   /** The seven missions are done: set five more, measured against the city as it stands. */
@@ -195,7 +251,7 @@ export class Simulation {
     this.refresh(); this.economy(false); return ''
   }
   /** Works out what policies and situations add up to. Rubbish on the streets blocks drains, so collection counts for the ground too. */
-  private refresh() { this.fx = combined(this); this.flood.soak = this.fx.soak * (0.8 + 0.2 * this.fx.waste) }
+  private refresh() { this.fx = combined(this); this.fx.riders *= this.grade.transit; this.fx.happy += (this.grade.transit - 1) * 0.04; this.flood.soak = this.fx.soak * (0.8 + 0.2 * this.fx.waste) }
   mood(v: number) { for (const b of this.w.buildings.values()) b.happy = clamp(b.happy + v * 2, 0, 1) }
 
   // ---- queries used by missions and UI ----
@@ -243,7 +299,7 @@ export class Simulation {
   drain(path: [number, number][]): string { const p = path.filter(([x, z]) => inside(x, z) && this.w.terrain[idx(x, z)] === Terrain.Land && !this.w.drain[idx(x, z)]); if (!p.length) return 'Already drained'; if (!this.spend(p.length * PRICES.drain)) return 'Not enough money'; for (const [x, z] of p) { const i = idx(x, z); this.w.drain[i] = 1; this.w.touch(x, z) } this.w.floodV++; return '' }
   walls(path: [number, number][], sea: boolean): string { const p = path.filter(([x, z]) => inside(x, z) && !this.w.wallC[idx(x, z)] && (sea ? this.coastal(x, z) : this.w.terrain[idx(x, z)] === Terrain.River)); if (!p.length) return sea ? 'Sea walls go on the shoreline' : 'Normalisation applies to river cells'; if (!this.spend(p.length * (sea ? PRICES.seawall : PRICES.riverwall))) return 'Not enough money'; for (const [x, z] of p) { this.w.wallC[idx(x, z)] = 1; this.w.touch(x, z) } this.w.floodV++; return '' }
   locked(d: BDef) { return this.mode === 'campaign' && !!d.unlock && this.stats.pop < d.unlock }
-  place(def: string, x: number, z: number, rot: number): string { const d = DEFS[def]; if (this.locked(d)) return msg('Unlocks at {0} residents', '#' + d.unlock); if (!this.w.canPlace(d, x, z, rot)) return 'Needs clear, dry land'; const [w, h] = this.w.size(d, rot); if (this.w.roadNear(x, z, w, h) < 0 && def !== 'pond') return 'Needs road access'; if (!this.spend(d.cost)) return 'Not enough money'; this.w.add(def, x, z, rot, { tint: tintFor(Math.random), prog: this.mode === 'sandbox' ? 0.6 : 0 }); return '' }
-  bulldoze(cells: [number, number][]): string { let n = 0; const ids = new Set<number>(); const go: number[] = []; for (const [x, z] of cells) { if (!inside(x, z)) continue; const i = idx(x, z); if (this.w.bld[i]) ids.add(this.w.bld[i]); else if (this.w.rail[i] || this.w.road[i] || this.w.drain[i] || this.w.wallC[i] || this.w.zone[i]) go.push(i) } for (const id of ids) { const c = DEFS[this.w.buildings.get(id)!.def].cat; if (c === 'landmark' && this.mode === 'campaign') return 'Landmarks are protected' } if (!this.spend((ids.size * 2 + go.length) * PRICES.bulldoze)) return 'Not enough money'; for (const id of ids) { this.w.remove(id); n++ } for (const i of go) { const x = i % N, z = (i / N) | 0; if (this.w.rail[i]) { this.w.rail[i] = 0; if (this.w.station[i] === 2) this.w.station[i] = 0; this.w.railV++; this.w.touch(x, z) } else if (this.w.road[i]) this.w.setRoad(x, z, 0); else { if (this.w.drain[i] || this.w.wallC[i]) { this.w.drain[i] = this.w.wallC[i] = 0; this.w.floodV++; this.w.touch(x, z) } this.w.zone[i] = 0; this.w.zoneV++ } n++ } return n ? '' : 'Nothing here' }
+  place(def: string, x: number, z: number, rot: number): string { const d = DEFS[def]; if (this.locked(d)) return msg('Unlocks at {0} residents', '#' + d.unlock); if (!this.w.canPlace(d, x, z, rot)) return 'Needs clear, dry land'; const [w, h] = this.w.size(d, rot); for (let k = 0; k < h; k++) for (let j = 0; j < w; j++) if (this.works.reserved(idx(x + j, z + k))) return 'A public project needs this land'; if (this.w.roadNear(x, z, w, h) < 0 && def !== 'pond') return 'Needs road access'; if (!this.spend(d.cost)) return 'Not enough money'; this.w.add(def, x, z, rot, { tint: tintFor(Math.random), prog: this.mode === 'sandbox' ? 0.6 : 0 }); return '' }
+  bulldoze(cells: [number, number][]): string { let n = 0; const ids = new Set<number>(); const go: number[] = []; for (const [x, z] of cells) { if (!inside(x, z)) continue; const i = idx(x, z); if (this.w.bld[i]) ids.add(this.w.bld[i]); else if (this.grows && (this.w.rail[i] || this.w.road[i] || this.w.drain[i] || this.w.wallC[i] || this.w.zone[i])) go.push(i) } for (const id of ids) { const c = DEFS[this.w.buildings.get(id)!.def].cat; if (c === 'landmark' && this.mode === 'campaign') return 'Landmarks are protected' } if (!this.spend((ids.size * 2 + go.length) * PRICES.bulldoze)) return 'Not enough money'; for (const id of ids) { this.w.remove(id); n++ } for (const i of go) { const x = i % N, z = (i / N) | 0; if (this.w.rail[i]) { this.w.rail[i] = 0; if (this.w.station[i] === 2) this.w.station[i] = 0; this.w.railV++; this.w.touch(x, z) } else if (this.w.road[i]) this.w.setRoad(x, z, 0); else { if (this.w.drain[i] || this.w.wallC[i]) { this.w.drain[i] = this.w.wallC[i] = 0; this.w.floodV++; this.w.touch(x, z) } this.w.zone[i] = 0; this.w.zoneV++ } n++ } return n ? '' : this.grows ? 'Nothing here' : 'Only buildings can be cleared here' }
 }
 export { Rail }
