@@ -1,0 +1,30 @@
+import { create } from 'zustand'
+import { VOLUMES, type Volumes } from '../audio/volumes'
+import type { Hint, Tool } from '../input/tools'
+import type { CamMode } from '../input/camera'
+import type { OverlayId } from '../render/overlay'
+import { REAL, type AreaId } from '../world/areas'
+import type { Quality } from '../render/post'
+import type { CityEvent, Mode, Note, Stats } from '../sim/simulation'
+import type { Sky } from '../sim/weather'
+import type { Building } from '../world/world'
+
+export interface GoalView { text: string; now: number; target: number; pct: boolean; below: boolean; done: boolean }
+/** Plain copy of the simulation, refreshed four times a second for React. */
+export interface Snapshot {
+  mode: Mode; area: AreaId; day: number; hour: number; speed: number; money: number; stats: Stats; tax: [number, number, number]; sky: Sky; flow: number; cars: number; buses: number; riders: number; brtRiders: number; lines: number; flooded: number; stage: number; maxDepth: number
+  mission: number; missionTitle: string; brief: string; hint: string; reward: number; goals: GoalView[]; focus?: [number, number]; missions: number; notes: Note[]; event: CityEvent | null; sel: (Building & { title: string; land: number; pollution: number; depth: number; place: string; supply: number }) | null; history: { pop: number; money: number; happy: number; flow: number }[]; ended: boolean; lockHour: boolean; lockWeather: boolean
+}
+export type Screen = 'loading' | 'error' | 'menu' | 'game'
+interface UI {
+  screen: Screen; loading: number; loadingText: string; error: string; snap: Snapshot | null; tool: Tool; overlay: OverlayId; cam: CamMode; hint: Hint | null; toast: { text: string; id: number } | null
+  quality: Quality; auto: boolean; edge: boolean; fps: number; paused: boolean; photo: boolean; saved: number; sound: Volumes; area: AreaId
+  set: (p: Partial<UI>) => void
+}
+const stored = (() => { try { return JSON.parse(localStorage.getItem('jmr-settings') ?? '{}') as { quality?: Quality; auto?: boolean; edge?: boolean; sound?: Partial<Volumes>; area?: AreaId } } catch { return {} } })()
+export const useUI = create<UI>((set) => ({
+  screen: 'loading', loading: 0, loadingText: 'Surveying the city', error: '', snap: null, tool: { k: 'select' }, overlay: 'none', cam: 'iso', hint: null, toast: null,
+  quality: stored.quality ?? 'medium', auto: stored.auto ?? true, edge: stored.edge ?? true, fps: 0, paused: false, photo: false, saved: 0, sound: { ...VOLUMES, ...stored.sound }, area: stored.area && [...REAL, 'classic'].includes(stored.area) ? stored.area : 'pusat',
+  set,
+}))
+useUI.subscribe((s, p) => { if (s.quality !== p.quality || s.auto !== p.auto || s.edge !== p.edge || s.sound !== p.sound || s.area !== p.area) try { localStorage.setItem('jmr-settings', JSON.stringify({ quality: s.quality, auto: s.auto, edge: s.edge, sound: s.sound, area: s.area })) } catch { /* storage may be unavailable */ } })
