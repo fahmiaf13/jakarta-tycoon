@@ -643,7 +643,6 @@ export const ID: Record<string, string> = {
   'Reject': 'Tolak',
   'Show the route': 'Tunjukkan rutenya',
   'Being built: {0} of {1}': 'Sedang dibangun: {0} dari {1}',
-  'A proposal waits until you decide. Streets are slower while they are being dug up. After a no, the department leaves that place alone for a while.': 'Usulan menunggu sampai Anda memutuskan. Jalan lebih lambat selama digali. Setelah ditolak, dinas tidak mengusulkan tempat itu untuk sementara.',
   'Nothing on the table. The departments are drawing.': 'Belum ada usulan. Dinas sedang menyusun rencana.',
   'Busway in {0}': 'Busway di {0}',
   'Busway from {0} to {1}': 'Busway dari {0} ke {1}',
@@ -719,13 +718,10 @@ export const ID: Record<string, string> = {
   // public buildings
   'Public works': 'Pekerjaan umum',
   'Public buildings': 'Gedung layanan',
-  'Public building': 'Gedung layanan',
   'Being built': 'Sedang dibangun',
   'You asked': 'Permintaan Anda',
   'Show the plot': 'Tampilkan lahan',
   'Other plot': 'Lahan lain',
-  'Ask for one': 'Minta usulan',
-  'The departments pick the plot that helps most people. If homes stand on it, the kelurahan will remember on election day.': 'Dinas memilih lahan yang membantu paling banyak warga. Kalau ada rumah yang digusur, kelurahannya akan ingat saat pemilu.',
   'Demolish for good?': 'Yakin, hancurkan?',
   'Drawn up. Decide under Projects': 'Usulan siap. Putuskan di panel Proyek',
   'That is already on the table': 'Usulan itu sudah ada di meja Anda',
@@ -741,4 +737,11 @@ export const ID: Record<string, string> = {
   'Clean water is running short. Ask for a water works under Projects.': 'Air bersih mulai kurang. Minta instalasi air di panel Proyek.',
   // cleared plots
   'Buildings cleared: {0}, with {1} residents and {2} jobs.': 'Bangunan digusur: {0}, dengan {1} warga dan {2} lapangan kerja.',
+  // crests and pins
+  'Ask for a building': 'Minta gedung',
+  'Signs on the map': 'Penanda di peta',
+  'Every crew is out': 'Semua tim bekerja',
+  'The department looks for the plot that helps most people.': 'Dinas mencari lahan yang membantu paling banyak warga.',
+  'If homes stand on the plot, the kelurahan will remember on election day.': 'Kalau ada rumah yang digusur, kelurahannya akan ingat saat pemilu.',
+  'Streets are slower while they are being dug up. After a no, that place is left alone for a while.': 'Jalan lebih lambat selama digali. Setelah ditolak, tempat itu tidak diusulkan lagi untuk sementara.',
 }
