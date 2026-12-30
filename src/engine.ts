@@ -60,7 +60,7 @@ export class Engine {
     if (this.view) this.view.dispose()
     this.sim = sim; this.view = new CityView(sim.w, this.store); this.view.field.lodScale = QUALITY[this.quality].lod; this.scene.add(this.view.group); this.rig?.setWorld(sim.w); this.selId = null; this.route = null; this.tools.route = null; this.movers.peds = []; this.camSig = ''
     sim.traffic.cap = Math.round(QUALITY[this.quality].cars * (sim.w.real ? 1.5 : 1)); sim.weather.onThunder = () => { this.fx.strike(this.rig.focus); this.sound.thunder() }
-    const live = () => useUI.getState().screen === 'game'; sim.onNote = (n) => { if (live()) this.sound.note(n); this.push() }; sim.onMission = () => this.sound.cue('mission')
+    const live = () => useUI.getState().screen === 'game'; sim.onNote = (n) => { if (live()) this.sound.note(n); this.push() }; sim.onMission = () => this.sound.cue('mission'); sim.onSeason = () => { if (live()) void this.saveGame(this.ballot) }
   }
   // ---- session control ----
   private async swap(make: () => Promise<Simulation | null>, text: string) {
@@ -71,9 +71,11 @@ export class Engine {
   }
   async newGame(mode: Mode) { useUI.getState().set({ guide: -1 }); const ok = await this.swap(async () => { const a = useUI.getState().area; if (a === 'selatan') await loadReal(); const s = new Simulation(mode, generate(a)); s.bootstrap(); return s }, mode === 'campaign' ? 'Swearing in the governor' : 'Unrolling a blank permit'); if (ok && mode === 'campaign' && !useUI.getState().taught) this.teach(0); return ok }
   loadGame(slot: string) { useUI.getState().set({ guide: -1 }); return this.swap(() => db.load(slot), 'Reopening the city') }
+  /** A lost city is not saved over the one before it. */
+  private get lost() { return this.sim.office.result?.won === false }
   private get auto() { const a = this.sim.w.area; return `auto-${this.sim.mode}${a === 'classic' ? '' : `-${a}`}` }
   async saveGame(slot: string) { try { await db.save(slot, this.sim); useUI.getState().set({ saved: Date.now() }); if (!slot.startsWith('auto')) { this.toast('City saved'); this.sound.cue('saved') } } catch (e) { console.error(e); this.toast('Saving failed: browser storage is unavailable') } }
-  async toMenu() { await this.saveGame(this.auto); this.setTool({ k: 'select' }); this.setOverlay('none'); this.menuShot(); this.select(null); useUI.getState().set({ screen: 'menu', paused: false, guide: -1 }) }
+  async toMenu() { if (!this.lost) await this.saveGame(this.auto); this.setTool({ k: 'select' }); this.setOverlay('none'); this.menuShot(); this.select(null); useUI.getState().set({ screen: 'menu', paused: false, guide: -1 }) }
   toast(text: string) { useUI.getState().set({ toast: { text, id: performance.now() } }) }
 
   // ---- commands from the UI ----
@@ -84,6 +86,10 @@ export class Engine {
   undo() { if (!this.sim.canUndo) return; const e = this.sim.undo(); if (e) { this.toast(e); this.sound.cue('error') } else { this.toast('Undone'); this.sound.cue('zone'); if (this.selId !== null && !this.sim.w.buildings.has(this.selId)) this.select(null) } this.push() }
   policy(id: string) { const e = this.sim.policy(id); if (e) { this.toast(e); this.sound.cue('error') } else this.sound.cue('zone'); this.push() }
   fund(id: Dept, v: number) { this.sim.fund(id, v); this.push() }
+  /** After an election: start the next term, or go back to the save made when the campaign began. */
+  carryOn() { this.sim.office.carryOn(); this.sound.cue('mission'); this.push() }
+  private get ballot() { return `auto-vote-${this.sim.w.area}` }
+  async retry() { const slot = this.ballot; if (!(await this.loadGame(slot))) this.toast('No save from before this election') }
   private route: number | null = null
   /** Mark where a project goes and fly there; the same one again, or null, clears it. */
   showRoute(id: number | null) {
@@ -147,7 +153,7 @@ export class Engine {
       }
     }, o)
     addEventListener('keyup', (e) => rig.keys.delete(e.code), o)
-    document.addEventListener('visibilitychange', () => { this.last = performance.now(); if (document.hidden && useUI.getState().screen === 'game') void this.saveGame(this.auto) }, o)
+    document.addEventListener('visibilitychange', () => { this.last = performance.now(); if (document.hidden && !this.lost && useUI.getState().screen === 'game') void this.saveGame(this.auto) }, o)
   }
 
   // ---- frame ----
@@ -179,7 +185,7 @@ export class Engine {
     if (live && sim.event && sim.event !== this.lastEvent) this.sound.cue('event'); this.lastEvent = sim.event
     this.sound.update(sim, cam, this.rig.focus, this.rig.span, { live, paused: st.paused, night: this.sky.night })
     if (now > this.uiAt) { this.uiAt = now + 0.25; this.push(); if (live) this.lessons() }
-    if (live && now > this.saveAt) { this.saveAt = now + 90; void this.saveGame(this.auto) }
+    if (live && !this.lost && now > this.saveAt) { this.saveAt = now + 90; void this.saveGame(this.auto) }
     this.adapt(raw)
   }
   /** Hold the frame rate by trading resolution first, then whole quality tiers. */
@@ -196,7 +202,7 @@ export class Engine {
     if (!this.started && !this.view) return; const s = this.sim, w = s.w, m = s.missions[s.mission]; let sel: Snapshot['sel'] = null
     if (this.selId !== null) { const b = w.buildings.get(this.selId); if (!b) { this.selId = null; this.tools.select(s, null) } else { const i = b.z * 128 + b.x; sel = { ...b, title: (b.src && w.real?.titles.get(b.src)) || '', land: s.land[i], pollution: s.poll[i], depth: s.flood.d[i], place: w.placeName(idx(b.x, b.z)), supply: Math.min(1, s.stats.power[0] / Math.max(1, s.stats.power[1])) } } }
     const goals = s.mode === 'campaign' && m ? m.goals.map((g) => { const n = g.now(s); return { text: g.text, now: n, target: g.target, pct: g.fmt === 'pct', below: !!g.below, done: g.below ? n <= g.target : n >= g.target } }) : []
-    useUI.getState().set({ snap: { mode: s.mode, area: w.area, day: s.day, hour: s.hour, speed: s.speed, money: s.money, stats: { ...s.stats, demand: { ...s.stats.demand } }, tax: [...s.tax], sky: s.weather.kind, flow: s.traffic.flow, cars: s.traffic.n, buses: s.traffic.brtBuses, riders: s.transit.riders, brtRiders: s.transit.brtRiders, lines: s.transit.lines.length + s.traffic.brtLines.length, flooded: s.flood.flooded, stage: s.flood.stage, maxDepth: s.flood.maxDepth, mission: s.mission, missionTitle: m?.title ?? '', brief: m?.brief ?? '', hint: m?.hint ?? '', reward: m?.reward ?? 0, goals, focus: m?.focus, missions: s.mode === 'campaign' && !s.base ? s.missions.length + 5 : s.missions.length, notes: s.notes.slice(0, 12), event: s.event, sel, history: s.history.slice(), ended: s.ended, lockHour: s.lockHour, lockWeather: s.weather.locked, policies: s.policies, spells: s.spells, undo: s.canUndo, ruins: s.ruins.map((r) => ({ id: r.id, name: DEFS[r.def].name, place: w.placeName(idx(r.x, r.z)), x: r.x, z: r.z, cost: rebuildCost(r.def) })), depts: DEPTS.map(({ id }) => ({ id, fund: s.funds[id], grade: s.grade[id], cost: s.deptCost(id) })), wards: s.wards, focusOn: s.focus, desk: { crews: s.desk.crews, busy: s.desk.busy, reports: s.desk.reports.map((r) => { const q = s.wards.find((k) => k.name === r.ward); return { id: r.id, kind: r.kind, ward: r.ward, sev: r.sev, left: r.left, cost: jobCost(r), days: jobDays(r), at: q && [q.x, q.z] } }) }, projects: [...s.works.active, ...s.works.open].map((p) => ({ id: p.id, kind: p.kind, title: p.title, gain: p.gain, cost: p.cost, days: p.days, left: p.days - Math.max(0, p.day), active: p.day >= 0, needed: p.day < 0 && !!m?.needs?.includes(p.kind) })), route: this.route } })
+    useUI.getState().set({ snap: { mode: s.mode, area: w.area, day: s.day, hour: s.hour, speed: s.speed, money: s.money, stats: { ...s.stats, demand: { ...s.stats.demand } }, tax: [...s.tax], sky: s.weather.kind, flow: s.traffic.flow, cars: s.traffic.n, buses: s.traffic.brtBuses, riders: s.transit.riders, brtRiders: s.transit.brtRiders, lines: s.transit.lines.length + s.traffic.brtLines.length, flooded: s.flood.flooded, stage: s.flood.stage, maxDepth: s.flood.maxDepth, mission: s.mission, missionTitle: m?.title ?? '', brief: m?.brief ?? '', hint: m?.hint ?? '', reward: m?.reward ?? 0, goals, focus: m?.focus, missions: s.mode === 'campaign' && !s.base ? s.missions.length + 5 : s.missions.length, notes: s.notes.slice(0, 12), event: s.event, sel, history: s.history.slice(), ended: s.ended, lockHour: s.lockHour, lockWeather: s.weather.locked, policies: s.policies, spells: s.spells, undo: s.canUndo, ruins: s.ruins.map((r) => ({ id: r.id, name: DEFS[r.def].name, place: w.placeName(idx(r.x, r.z)), x: r.x, z: r.z, cost: rebuildCost(r.def) })), depts: DEPTS.map(({ id }) => ({ id, fund: s.funds[id], grade: s.grade[id], cost: s.deptCost(id) })), wards: s.wards, focusOn: s.focus, desk: { crews: s.desk.crews, busy: s.desk.busy, reports: s.desk.reports.map((r) => { const q = s.wards.find((k) => k.name === r.ward); return { id: r.id, kind: r.kind, ward: r.ward, sev: r.sev, left: r.left, cost: jobCost(r), days: jobDays(r), at: q && [q.x, q.z] } }) }, projects: [...s.works.active, ...s.works.open].map((p) => ({ id: p.id, kind: p.kind, title: p.title, gain: p.gain, cost: p.cost, days: p.days, left: p.days - Math.max(0, p.day), active: p.day >= 0, needed: p.day < 0 && !!m?.needs?.includes(p.kind) })), route: this.route, office: { support: s.office.support, days: s.office.daysLeft, term: s.office.term, result: s.office.result, votes: Object.fromEntries(s.wards.map((q) => [q.name, s.office.vote(q)])) } } })
   }
   dispose() { this.offSound(); this.sound.dispose(); this.abort.abort(); this.r.setAnimationLoop(null); this.view?.dispose(); this.post?.composer.dispose(); this.r.dispose() }
 }

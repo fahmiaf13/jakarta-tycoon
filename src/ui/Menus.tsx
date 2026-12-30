@@ -9,7 +9,7 @@ import { date, int, rp } from './format'
 import { t, type Lang } from '../core/lang'
 import { AREAS, REAL, type AreaId } from '../world/areas'
 
-const slotName = (s: string) => (s.startsWith('auto') ? t('Autosave') : t('Slot {0}', s.replace('slot-', '')))
+const slotName = (s: string) => (s.startsWith('auto-vote') ? t('Before the election') : s.startsWith('auto') ? t('Autosave') : t('Slot {0}', s.replace('slot-', '')))
 const modeName = (m: string) => t(m === 'campaign' ? 'campaign' : 'sandbox')
 function useSaves(v: unknown) { const [l, set] = useState<db.SaveMeta[]>([]), [k, bump] = useState(0); useEffect(() => { let on = true; void db.list().then((x) => { if (on) set(x) }); return () => { on = false } }, [k, v]); return [l, () => bump((n) => n + 1)] as const }
 

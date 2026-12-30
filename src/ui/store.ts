@@ -6,6 +6,7 @@ import type { OverlayId } from '../render/overlay'
 import { REAL, type AreaId } from '../world/areas'
 import type { Quality } from '../render/post'
 import { setLang, type Lang } from '../core/lang'
+import type { Result } from '../sim/office'
 import type { Work } from '../sim/projects'
 import type { Kind } from '../sim/desk'
 import type { Dept, Ward } from '../sim/govern'
@@ -21,6 +22,7 @@ export interface Snapshot {
   mission: number; missionTitle: string; brief: string; hint: string; reward: number; goals: GoalView[]; focus?: [number, number]; missions: number; notes: Note[]; event: CityEvent | null; sel: (Building & { title: string; land: number; pollution: number; depth: number; place: string; supply: number }) | null; history: { pop: number; money: number; happy: number; flow: number }[]; ended: boolean; lockHour: boolean; lockWeather: boolean; policies: string[]; spells: Spell[]; undo: number; ruins: { id: number; name: string; place: string; x: number; z: number; cost: number }[]; depts: { id: Dept; fund: number; grade: number; cost: number }[]; wards: Ward[]; focusOn: string[]
   desk: { crews: number; busy: number; reports: { id: number; kind: Kind; ward: string; sev: number; left: number; cost: number; days: number; at?: [number, number] }[] }
   projects: { id: number; kind: Work; title: string; gain: string; cost: number; days: number; left: number; active: boolean; needed: boolean }[]; route: number | null
+  office: { support: number; days: number; term: number; result: Result | null; votes: Record<string, number> }
 }
 export type Screen = 'loading' | 'error' | 'menu' | 'game'
 interface UI {

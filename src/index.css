@@ -229,6 +229,12 @@ input[type='checkbox'] { accent-color: var(--gold); margin: 0; }
 .event p { margin: 7px 0 16px; color: #d3d4cf; font-size: 14px; text-wrap: pretty; }
 .event > div { display: grid; gap: 6px; }
 .event button, .menu nav button, .pause button.primary { flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; padding: 10px 14px; }
+.ballot { max-height: calc(100vh - 40px); overflow: auto; }
+.ballot .share { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.ballot .share b { font-size: 30px; } .ballot .share b.good { color: var(--good); } .ballot .share b.bad { color: var(--bad); }
+.ballot .share > i { flex: 1; height: 8px; border-radius: 4px; background: linear-gradient(90deg, transparent calc(50% - 1px), var(--text) 0 calc(50% + 1px), transparent 0), rgb(255 255 255 / 0.12); overflow: hidden; }
+.ballot .share > i > i { display: block; height: 100%; background: var(--gold); opacity: 0.85; }
+.ballot .kv { margin: 6px 0 16px; } .ballot .kv .good { color: var(--good); } .ballot .kv .bad { color: var(--bad); }
 .event button small { color: var(--dim); }
 .pause { width: min(820px, 100%); max-height: calc(100vh - 40px); overflow: auto; background: #12171a; border-radius: 12px; padding: 22px; display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
 .pause > div { display: flex; flex-direction: column; gap: 8px; }
