@@ -58,7 +58,7 @@ export class Desk {
       if (r.kind === 'flood' && !wetNow(r.ward)) { this.close(r, 6); continue }
       if (day - r.since < PATIENCE) continue; r.since = day
       if (r.sev < 3) { r.sev++; if (r.sev === 3) s.note('bad', msg('{0}: “{1}” has been ignored for weeks.', r.ward, KINDS[r.kind].title), this.at(r.ward)) }
-      else { this.close(r, 25); this.cheer(r.ward, -0.08); s.mood(-0.006); s.note('bad', msg('{0} has given up waiting for the city: “{1}”.', r.ward, KINDS[r.kind].title), this.at(r.ward)) }
+      else { this.close(r, 25); this.cheer(r.ward, -0.08); s.mood(-0.006); s.office.favour(-0.015); s.note('bad', msg('{0} has given up waiting for the city: “{1}”.', r.ward, KINDS[r.kind].title), this.at(r.ward)) }
     }
     // water is reported the day it comes; everything else arrives one by one
     for (const w of s.wards) if (wetNow(w.name) && this.reports.filter((r) => r.kind === 'flood').length < 3) this.open('flood', w.name)

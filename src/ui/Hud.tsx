@@ -1,6 +1,6 @@
 'use no memo' // the compiler would keep t('…') results after the language changes; see core/lang.ts
 import { useEffect, useRef, useState, type CSSProperties, useMemo } from 'react'
-import { Aperture, Bell, Box, Bus, CloudLightning, CloudRain, CloudSun, Cloudy, Eye, FastForward, Focus, Gauge, HardHat, Inbox, Landmark, Map as MapIcon, MapPin, Menu, Orbit, Pause, Play, Smile, StepForward, Sun, Target, Scale, Trash2, Undo2, Users, Volume2, VolumeX, Wallet, X } from 'lucide-react'
+import { Aperture, Bell, Box, Bus, CloudLightning, CloudRain, CloudSun, Cloudy, Eye, FastForward, Focus, Gauge, HardHat, Inbox, Landmark, Map as MapIcon, MapPin, Menu, Orbit, Pause, Play, Smile, StepForward, Sun, Target, Scale, Trash2, Undo2, Users, Vote, Volume2, VolumeX, Wallet, X } from 'lucide-react'
 import type { Engine } from '../engine'
 import type { CamMode } from '../input/camera'
 import { RAMPS } from '../render/overlay'
@@ -34,6 +34,7 @@ function TopBar({ g, s }: { g: Engine; s: Snapshot }) {
         <div className="stat" data-tip={t('{0} jobs, {1} unemployed', int(s.stats.jobs), pct(s.stats.unemployment))}><Users size={16} /><div><b>{int(s.stats.pop)}</b><em>{t('residents')}</em></div></div>
         <div className={`stat ${tone(s.stats.happy)}`} data-tip={t('Average happiness across homes')}><Smile size={16} /><div><b>{pct(s.stats.happy)}</b><em>{t('happy')}</em></div></div>
         <div className={`stat ${tone(s.flow)}`} data-tip={t('{0} vehicles on the road now', int(s.cars))}><Gauge size={16} /><div><b>{pct(s.flow)}</b><em>{t('traffic flow')}</em></div></div>
+        {s.mode === 'campaign' && <div className={`stat ${s.office.support >= 0.55 ? 'good' : s.office.support >= 0.5 ? 'mid' : 'bad'}`} data-tip={t('Would vote for you. You need 50% on election day. Term {0}', s.office.term)}><Vote size={16} /><div><b>{pct(s.office.support)}</b><em>{t('vote in {0} days', s.office.days)}</em></div></div>}
         <div className="stat" data-tip={t('{0} on the busway, {1} lines in service', int(s.brtRiders), s.lines)}><Bus size={16} /><div><b>{int(s.riders)}</b><em>{t('riders a day')}</em></div></div>
       </div>
       <button className="icon" data-tip={t(sound.muted ? 'Sound on (M)' : 'Mute (M)')} aria-label={t(sound.muted ? 'Sound on' : 'Mute')} onClick={() => useUI.getState().set({ sound: { ...sound, muted: !sound.muted } })}>{sound.muted ? <VolumeX size={18} /> : <Volume2 size={18} />}</button>
@@ -177,7 +178,7 @@ function Wards({ g, s }: { g: Engine; s: Snapshot }) {
           <button aria-expanded={show} onClick={() => setOpen(show ? '' : w.name)}><span><b>{w.name}</b><small>{int(w.pop)} {t('residents')}{w.issue && <> · <i>{t(w.issue)}</i></>}</small></span><em className={tone(w.happy)}>{pct(w.happy)}</em></button>
           {show && <div>
             <dl className="bars">{WARD.map(([n, k]) => <div key={k}><dt>{t(n)}</dt><dd><Bar v={w[k]} /><b>{pct(w[k])}</b></dd></div>)}</dl>
-            <dl className="kv"><div><dt>{t('Flooded days, last 30')}</dt><dd className={w.wet > 2 ? 'bad' : ''}>{w.wet}</dd></div><div><dt>{t('Air pollution')}</dt><dd>{pct(w.pollution)}</dd></div></dl>
+            <dl className="kv"><div><dt>{t('Would vote for you')}</dt><dd className={s.office.votes[w.name] < 0.5 ? 'bad' : ''}>{pct(s.office.votes[w.name] ?? 0)}</dd></div><div><dt>{t('Flooded days, last 30')}</dt><dd className={w.wet > 2 ? 'bad' : ''}>{w.wet}</dd></div><div><dt>{t('Air pollution')}</dt><dd>{pct(w.pollution)}</dd></div></dl>
             <div className="acts"><button onClick={() => g.goto(w.x, w.z, 260)}><Focus size={14} />{t('Visit')}</button><button aria-pressed={on} disabled={!on && full} onClick={() => g.prioritise(w.name)}>{t(on ? 'End priority' : 'Give priority')}</button></div>
           </div>}
         </li>) })}</ul>
@@ -256,6 +257,21 @@ function EventCard({ g, s }: { g: Engine; s: Snapshot }) {
   return <div className="veil"><section className="event" role="dialog" aria-modal="true" aria-label={t(e.title)}><h2>{t(e.title)}</h2><p>{t(e.body)}</p><div>{e.choices.map((c, i) => <button key={c.label} autoFocus={i === 0} onClick={() => g.choose(i)}><b>{t(c.label)}</b><small>{t(c.effect)}</small></button>)}</div></section></div>
 }
 
+/** The outcome of an election, or of losing the council. */
+function Ballot({ g, s }: { g: Engine; s: Snapshot }) {
+  const r = s.office.result, [ready, setReady] = useState(false); useEffect(() => { if (!r) return; const h = setTimeout(() => setReady(true), 500); return () => { clearTimeout(h); setReady(false) } }, [r]); if (!r) return null
+  const L = r.wards.length > 6 ? [...r.wards.slice(0, 3), ...r.wards.slice(-3)] : r.wards
+  return <div className="veil"><section className="event ballot" role="dialog" aria-modal="true" aria-label={t('Election result')}>
+    <h2>{t(r.won ? 'You are re-elected' : r.by === 'council' ? 'The council removes you' : 'You lost the election')}</h2>
+    <p>{t(r.won ? 'Term {0} begins. People are used to a better city now, and expect a little more.' : r.by === 'council' ? 'Support stayed below 20% for weeks. The council has voted you out before the election.' : 'More than half the city wanted someone else at this desk.', r.term + 1)}</p>
+    <div className="share"><b className={r.won ? 'good' : 'bad'}>{number(Math.floor(r.share * 1000) / 10, 1)}%</b><i><i style={{ width: `${r.share * 100}%` }} /></i></div>
+    <h4>{t('Strongest and weakest kelurahan')}</h4><dl className="kv">{L.map((w) => <div key={w.name}><dt>{w.name}</dt><dd className={w.vote < 0.5 ? 'bad' : 'good'}>{pct(w.vote)}</dd></div>)}</dl>
+    <div>{r.won ? <button disabled={!ready} onClick={() => g.carryOn()}><b>{t('Start term {0}', r.term + 1)}</b></button> : <>
+      {r.by === 'vote' && <button disabled={!ready} onClick={() => void g.retry()}><b>{t('Try again')}</b><small>{t('Back to the start of the election season')}</small></button>}
+      <button disabled={!ready} onClick={() => void g.newGame('campaign')}><b>{t('New campaign')}</b><small>{t('Start over in the same area')}</small></button><button disabled={!ready} onClick={() => void g.toMenu()}><b>{t('Main menu')}</b></button></>}</div>
+  </section></div>
+}
+
 /** The lesson in progress, pointing at the button it needs. */
 function Guide({ g }: { g: Engine }) {
   const n = useUI((u) => u.guide), step = STEPS[n]
@@ -267,5 +283,5 @@ function Guide({ g }: { g: Engine }) {
 export function Hud({ g }: { g: Engine }) {
   const s = useUI((u) => u.snap), photo = useUI((u) => u.photo); useUI((u) => u.lang); if (!s) return null
   if (photo) return <button className="unphoto" onClick={() => useUI.getState().set({ photo: false })}>{t('Show interface')} <kbd>P</kbd></button>
-  return <div className="hud"><TopBar g={g} s={s} /><Toolbar g={g} s={s} /><Side g={g} s={s} /><Inspector g={g} s={s} /><Views g={g} /><CursorTag /><Guide g={g} /><EventCard g={g} s={s} /></div>
+  return <div className="hud"><TopBar g={g} s={s} /><Toolbar g={g} s={s} /><Side g={g} s={s} /><Inspector g={g} s={s} /><Views g={g} /><CursorTag /><Guide g={g} /><EventCard g={g} s={s} /><Ballot g={g} s={s} /></div>
 }
